@@ -87,6 +87,7 @@
 
 #include <mali_kbase_config.h>
 
+#include <linux/printk.h>
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 13, 0))
 #include <linux/pm_opp.h>
@@ -4468,8 +4469,10 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 	const struct list_head *dev_list;
 	int err = 0;
 
+	printk(KERN_INFO "mali: probe start\n");
 #ifdef CONFIG_OF
 	err = kbase_platform_early_init();
+	printk(KERN_INFO "mali: early init\n");
 	if (err) {
 		dev_err(&pdev->dev, "Early platform initialization failed\n");
 		kbase_platform_device_remove(pdev);
@@ -4477,6 +4480,7 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 	}
 #endif
 	kbdev = kbase_device_alloc();
+	printk(KERN_INFO "mali: devile alloc\n");
 	if (!kbdev) {
 		dev_err(&pdev->dev, "Allocate device failed\n");
 		kbase_platform_device_remove(pdev);
@@ -4891,6 +4895,7 @@ static const struct dev_pm_ops kbase_pm_ops = {
 static const struct of_device_id kbase_dt_ids[] = {
 	{ .compatible = "arm,malit7xx" },
 	{ .compatible = "arm,mali-midgard" },
+	{ .compatible = "arm,mali-t760" },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, kbase_dt_ids);

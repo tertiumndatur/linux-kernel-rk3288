@@ -470,7 +470,11 @@ static const struct of_device_id rockchip_mali_of_match[] = {
 		.data = (void *)&rk3288_gpu_opp_data,
 	},
 	{
-		.compatible = "rockchip,rk3288w",
+		.compatible = "rockchip,rk3288",
+		.data = (void *)&rk3288_gpu_opp_data,
+	},
+	{
+		.compatible = "rockchip,rk3288-mali",
 		.data = (void *)&rk3288_gpu_opp_data,
 	},
 	{},
