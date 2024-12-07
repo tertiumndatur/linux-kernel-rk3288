@@ -576,8 +576,16 @@ exit_unlock:
 }
 KBASE_EXPORT_TEST_API(kbase_get_real_power);
 
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 4, 0)
+struct devfreq_cooling_ops kbase_ipa_power_model_ops = {
+#else
 struct devfreq_cooling_power kbase_ipa_power_model_ops = {
-	.get_real_power = &kbase_get_real_power,
+#endif
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
+	.get_static_power = &kbase_get_static_power,
+	.get_dynamic_power = &kbase_get_dynamic_power,
+#else
+	.get_real_power = kbase_get_real_power,
+#endif
 };
 KBASE_EXPORT_TEST_API(kbase_ipa_power_model_ops);
