@@ -108,10 +108,6 @@
 
 ENTRY(__copy_to_user_std)
 WEAK(arm_copy_to_user)
-#ifdef CONFIG_CPU_SPECTRE
-	ldr	r3, =TASK_SIZE
-	uaccess_mask_range_ptr r0, r2, r3, ip
-#endif
 
 #include "copy_template.S"
 

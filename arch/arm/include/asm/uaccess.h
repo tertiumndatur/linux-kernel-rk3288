@@ -251,15 +251,15 @@ extern int __put_user_8(void *, unsigned long long);
 
 #define access_ok(addr, size)	(__range_ok(addr, size) == 0)
 
-#ifdef CONFIG_CPU_SPECTRE
-/*
- * When mitigating Spectre variant 1, it is not worth fixing the non-
- * verifying accessors, because we need to add verification of the
- * address space there.  Force these to use the standard get_user()
- * version instead.
- */
-#define __get_user(x, ptr) get_user(x, ptr)
-#else
+//#ifdef CONFIG_CPU_SPECTRE
+///*
+// * When mitigating Spectre variant 1, it is not worth fixing the non-
+// * verifying accessors, because we need to add verification of the
+// * address space there.  Force these to use the standard get_user()
+// * version instead.
+// */
+//#define __get_user(x, ptr) get_user(x, ptr)
+//#else
 
 /*
  * The "__xxx" versions of the user access functions do not verify the
@@ -294,7 +294,7 @@ do {									\
 	uaccess_restore(__ua_flags);					\
 	(x) = (__typeof__(*(ptr)))__gu_val;				\
 } while (0)
-#endif
+//#endif
 
 #define __get_user_asm(x, addr, err, instr)			\
 	__asm__ __volatile__(					\
@@ -371,14 +371,14 @@ do {									\
 	__pu_err;							\
 })
 
-#ifdef CONFIG_CPU_SPECTRE
-/*
- * When mitigating Spectre variant 1.1, all accessors need to include
- * verification of the address space.
- */
-#define __put_user(x, ptr) put_user(x, ptr)
-
-#else
+//#ifdef CONFIG_CPU_SPECTRE
+///*
+// * When mitigating Spectre variant 1.1, all accessors need to include
+// * verification of the address space.
+// */
+//#define __put_user(x, ptr) put_user(x, ptr)
+//
+//#else
 #define __put_user(x, ptr)						\
 ({									\
 	long __pu_err = 0;						\
@@ -397,7 +397,7 @@ do {									\
 #define __put_user_nocheck_4 __put_user_asm_word
 #define __put_user_nocheck_8 __put_user_asm_dword
 
-#endif /* !CONFIG_CPU_SPECTRE */
+//#endif /* !CONFIG_CPU_SPECTRE */
 
 #define __put_user_asm(x, __pu_addr, err, instr)		\
 	__asm__ __volatile__(					\
