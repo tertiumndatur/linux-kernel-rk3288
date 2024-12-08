@@ -478,27 +478,8 @@ static const struct of_device_id rockchip_mali_of_match[] = {
 
 int kbase_platform_rk_init_opp_table(struct kbase_device *kbdev)
 {
-	int ret;
+	rockchip_get_opp_data(rockchip_mali_of_match, &kbdev->opp_info);
 
-	dev_info(kbdev->dev, "Initializing OPP table...\n");
-
-	// Fetch OPP data
-	ret = rockchip_get_opp_data(rockchip_mali_of_match, &kbdev->opp_info);
-	if (ret) {
-		dev_err(kbdev->dev, "Failed to get OPP data: %d\n", ret);
-		return ret;
-	}
-
-	// Print opp_info fields
-	dev_info(kbdev->dev, "OPP Info: freq_count=%d, freq_table=%p\n",
-		 kbdev->opp_info.freq_count, kbdev->opp_info.freq_table);
-
-	// Initialize OPP table
-	ret = rockchip_init_opp_table(kbdev->dev, &kbdev->opp_info, NULL, "mali");
-	if (ret) {
-		dev_err(kbdev->dev, "Failed to initialize OPP table: %d\n", ret);
-		return ret;
-	}
-
-	return 0;
+	return rockchip_init_opp_table(kbdev->dev, &kbdev->opp_info,
+				       NULL, "mali");
 }
