@@ -90,21 +90,29 @@ static unsigned long model_dynamic_power(unsigned long freq,
 	return (dynamic_coefficient * v2 * f_mhz) / 1000000; /* mW */
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 4, 0)
-struct devfreq_cooling_ops power_model_simple_ops = {
-#else
+static int model_get_real_power(struct devfreq *df, u32 *power,
+		unsigned long freq, unsigned long voltage)
+{
+	unsigned long total_power = model_static_power(voltage) +
+			model_dynamic_power(freq, voltage);
+
+	CSTD_UNUSED(df);
+	if (total_power > U32_MAX)
+		*power = U32_MAX;
+	else
+		*power = total_power;
+
+	return 0;
+}
+
 struct devfreq_cooling_power power_model_simple_ops = {
-#endif
-	.get_static_power = model_static_power,
-	.get_dynamic_power = model_dynamic_power,
+	.get_real_power = model_get_real_power,
 };
 
 int kbase_power_model_simple_init(struct kbase_device *kbdev)
 {
 	struct device_node *power_model_node;
 	const char *tz_name;
-	u32 static_power, dynamic_power;
-	u32 voltage, voltage_squared, voltage_cubed, frequency;
 
 	power_model_node = of_get_child_by_name(kbdev->dev->of_node,
 			"power_model");
@@ -133,31 +141,17 @@ int kbase_power_model_simple_init(struct kbase_device *kbdev)
 		return -EPROBE_DEFER;
 	}
 
-	if (of_property_read_u32(power_model_node, "static-power",
-			&static_power)) {
-		dev_err(kbdev->dev, "static-power in power_model not available\n");
+	if (of_property_read_u32(power_model_node, "static-coefficient",
+			&static_coefficient)) {
+		dev_err(kbdev->dev, "static-coefficient in power_model not available\n");
 		return -EINVAL;
 	}
-	if (of_property_read_u32(power_model_node, "dynamic-power",
-			&dynamic_power)) {
-		dev_err(kbdev->dev, "dynamic-power in power_model not available\n");
+
+	if (of_property_read_u32(power_model_node, "dynamic-coefficient",
+			&dynamic_coefficient)) {
+		dev_err(kbdev->dev, "dynamic-coefficient in power_model not available\n");
 		return -EINVAL;
 	}
-	if (of_property_read_u32(power_model_node, "voltage",
-			&voltage)) {
-		dev_err(kbdev->dev, "voltage in power_model not available\n");
-		return -EINVAL;
-	}
-	if (of_property_read_u32(power_model_node, "frequency",
-			&frequency)) {
-		dev_err(kbdev->dev, "frequency in power_model not available\n");
-		return -EINVAL;
-	}
-	voltage_squared = (voltage * voltage) / 1000;
-	voltage_cubed = voltage * voltage * voltage;
-	static_coefficient = (static_power << 20) / (voltage_cubed >> 10);
-	dynamic_coefficient = (((dynamic_power * 1000) / voltage_squared)
-			* 1000) / frequency;
 
 	if (of_property_read_u32_array(power_model_node, "ts", (u32 *)ts, 4)) {
 		dev_err(kbdev->dev, "ts in power_model not available\n");
