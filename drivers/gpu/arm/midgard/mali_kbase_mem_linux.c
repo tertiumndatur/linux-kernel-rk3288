@@ -46,6 +46,22 @@
 #include <mali_kbase_hwaccess_time.h>
 #include <mali_kbase_tlstream.h>
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+#define KBASE_MM_DOWN_READ(mm) down_read(&(mm)->mmap_lock)
+#define KBASE_MM_UP_READ(mm) up_read(&(mm)->mmap_lock)
+#define KBASE_MM_DOWN_WRITE(mm) down_write(&(mm)->mmap_lock)
+#define KBASE_MM_UP_WRITE(mm) up_write(&(mm)->mmap_lock)
+#define KBASE_MM_DOWNGRADE_WRITE(mm) downgrade_write(&(mm)->mmap_lock)
+#define KBASE_MM_LOCK_ASSERT_HELD(mm) lockdep_assert_held(&(mm)->mmap_lock)
+#else
+#define KBASE_MM_DOWN_READ(mm) down_read(&(mm)->mmap_sem)
+#define KBASE_MM_UP_READ(mm) up_read(&(mm)->mmap_sem)
+#define KBASE_MM_DOWN_WRITE(mm) down_write(&(mm)->mmap_sem)
+#define KBASE_MM_UP_WRITE(mm) up_write(&(mm)->mmap_sem)
+#define KBASE_MM_DOWNGRADE_WRITE(mm) downgrade_write(&(mm)->mmap_sem)
+#define KBASE_MM_LOCK_ASSERT_HELD(mm) lockdep_assert_held(&(mm)->mmap_sem)
+#endif
+
 static int kbase_tracking_page_setup(struct kbase_context *kctx, struct vm_area_struct *vma);
 static const struct vm_operations_struct kbase_vm_ops;
 
@@ -813,7 +829,7 @@ int kbase_mem_flags_change(struct kbase_context *kctx, u64 gpu_addr, unsigned in
 		real_flags |= KBASE_REG_SHARE_IN;
 
 	/* now we can lock down the context, and find the region */
-	down_write(&current->mm->mmap_sem);
+	KBASE_MM_DOWN_WRITE(current->mm);
 	kbase_gpu_vm_lock(kctx);
 
 	/* Validate the region */
@@ -885,7 +901,7 @@ int kbase_mem_flags_change(struct kbase_context *kctx, u64 gpu_addr, unsigned in
 
 out_unlock:
 	kbase_gpu_vm_unlock(kctx);
-	up_write(&current->mm->mmap_sem);
+	KBASE_MM_UP_WRITE(current->mm);
 out:
 	return ret;
 }
@@ -1180,7 +1196,7 @@ static struct kbase_va_region *kbase_mem_from_user_buffer(
 	if (*flags & BASE_MEM_PROT_GPU_RD)
 		reg->flags |= KBASE_REG_GPU_RD;
 
-	down_read(&current->mm->mmap_sem);
+	KBASE_MM_DOWN_READ(current->mm);
 
 	/* A sanity check that get_user_pages will work on the memory */
 	/* (so the initial import fails on weird memory regions rather than */
@@ -1196,7 +1212,7 @@ static struct kbase_va_region *kbase_mem_from_user_buffer(
 	faulted_pages = get_user_pages(address, *va_pages,
 			reg->flags & KBASE_REG_GPU_WR, 0, NULL, NULL);
 #endif
-	up_read(&current->mm->mmap_sem);
+	KBASE_MM_UP_READ(current->mm);
 
 	if (faulted_pages != *va_pages)
 		goto fault_mismatch;
@@ -1652,7 +1668,7 @@ static int kbase_mem_shrink_cpu_mapping(struct kbase_context *kctx,
 	struct kbase_cpu_mapping *mapping;
 	int err;
 
-	lockdep_assert_held(&kctx->process_mm->mmap_sem);
+	KBASE_MM_LOCK_ASSERT_HELD(kctx->process_mm);
 
 	list_for_each_entry(mapping, &cpu_alloc->mappings, mappings_list) {
 		unsigned long mapping_size;
@@ -1717,7 +1733,7 @@ int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages, en
 	KBASE_DEBUG_ASSERT(failure_reason);
 	KBASE_DEBUG_ASSERT(gpu_addr != 0);
 
-	down_write(&current->mm->mmap_sem);
+	KBASE_MM_DOWN_WRITE(current->mm);
 	kbase_gpu_vm_lock(kctx);
 
 	/* Validate the region */
@@ -1771,7 +1787,7 @@ int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages, en
 		 * No update to the mm so downgrade the writer lock to a read
 		 * lock so other readers aren't blocked after this point.
 		 */
-		downgrade_write(&current->mm->mmap_sem);
+		KBASE_MM_DOWNGRADE_WRITE(current->mm);
 		read_locked = true;
 
 		/* Allocate some more pages */
@@ -1831,9 +1847,9 @@ int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages, en
 out_unlock:
 	kbase_gpu_vm_unlock(kctx);
 	if (read_locked)
-		up_read(&current->mm->mmap_sem);
+		KBASE_MM_UP_READ(current->mm);
 	else
-		up_write(&current->mm->mmap_sem);
+		KBASE_MM_UP_WRITE(current->mm);
 
 	return res;
 }
@@ -2181,14 +2197,14 @@ void kbase_os_mem_map_lock(struct kbase_context *kctx)
 {
 	struct mm_struct *mm = current->mm;
 	(void)kctx;
-	down_read(&mm->mmap_sem);
+	KBASE_MM_DOWN_READ(mm);
 }
 
 void kbase_os_mem_map_unlock(struct kbase_context *kctx)
 {
 	struct mm_struct *mm = current->mm;
 	(void)kctx;
-	up_read(&mm->mmap_sem);
+	KBASE_MM_UP_READ(mm);
 }
 
 int kbase_mmap(struct file *file, struct vm_area_struct *vma)

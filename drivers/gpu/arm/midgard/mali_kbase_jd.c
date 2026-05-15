@@ -42,6 +42,14 @@
 #define prandom_u32 random32
 #endif
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+#define KBASE_CURRENT_MM_DOWN_READ() down_read(&current->mm->mmap_lock)
+#define KBASE_CURRENT_MM_UP_READ() up_read(&current->mm->mmap_lock)
+#else
+#define KBASE_CURRENT_MM_DOWN_READ() down_read(&current->mm->mmap_sem)
+#define KBASE_CURRENT_MM_UP_READ() up_read(&current->mm->mmap_sem)
+#endif
+
 /* Return whether katom will run on the GPU or not. Currently only soft jobs and
  * dependency-only atoms do not run on the GPU */
 #define IS_GPU_ATOM(katom) (!((katom->core_req & BASE_JD_REQ_SOFT_JOB) ||  \
@@ -360,7 +368,7 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 #endif /* CONFIG_MALI_DMA_FENCE */
 
 	/* Take the processes mmap lock */
-	down_read(&current->mm->mmap_sem);
+	KBASE_CURRENT_MM_DOWN_READ();
 
 	/* need to keep the GPU VM locked while we set up UMM buffers */
 	kbase_gpu_vm_lock(katom->kctx);
@@ -424,7 +432,7 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 	kbase_gpu_vm_unlock(katom->kctx);
 
 	/* Release the processes mmap lock */
-	up_read(&current->mm->mmap_sem);
+	KBASE_CURRENT_MM_UP_READ();
 
 #ifdef CONFIG_KDS
 	if (kds_res_count) {
@@ -489,7 +497,7 @@ failed_kds_setup:
 #endif
 #if defined(CONFIG_KDS) || defined(CONFIG_MALI_DMA_FENCE)
 	/* Lock the processes mmap lock */
-	down_read(&current->mm->mmap_sem);
+	KBASE_CURRENT_MM_DOWN_READ();
 
 	/* lock before we unmap */
 	kbase_gpu_vm_lock(katom->kctx);
@@ -505,7 +513,7 @@ failed_kds_setup:
 	kbase_gpu_vm_unlock(katom->kctx);
 
 	/* Release the processes mmap lock */
-	up_read(&current->mm->mmap_sem);
+	KBASE_CURRENT_MM_UP_READ();
 
  early_err_out:
 	kfree(katom->extres);
@@ -957,7 +965,7 @@ bool jd_submit_atom(struct kbase_context *kctx, const struct base_jd_atom_v2 *us
 	 * the scheduler: 'not ready to run' and 'dependency-only' jobs. */
 	jctx->job_nr++;
 
-	katom->start_timestamp.tv64 = 0;
+	katom->start_timestamp = ktime_set(0, 0);
 	katom->time_spent_us = 0;
 	katom->udata = user_atom->udata;
 	katom->kctx = kctx;
