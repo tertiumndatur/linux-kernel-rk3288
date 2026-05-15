@@ -137,8 +137,6 @@ int kbase_power_model_simple_init(struct kbase_device *kbdev)
 		pr_warn_ratelimited("Error getting gpu thermal zone (%ld), not yet ready?\n",
 				PTR_ERR(gpu_tz));
 		gpu_tz = NULL;
-
-		return -EPROBE_DEFER;
 	}
 
 	if (of_property_read_u32(power_model_node, "static-coefficient",
