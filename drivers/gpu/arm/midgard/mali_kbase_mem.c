@@ -1925,11 +1925,19 @@ out_unlocked:
 void kbase_jit_free(struct kbase_context *kctx, struct kbase_va_region *reg)
 {
 	/* The physical backing of memory in the pool is always reclaimable */
+	#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+	down_read(&kctx->process_mm->mmap_lock);
+	#else
 	down_read(&kctx->process_mm->mmap_sem);
+	#endif
 	kbase_gpu_vm_lock(kctx);
 	kbase_mem_evictable_make(reg->gpu_alloc);
 	kbase_gpu_vm_unlock(kctx);
+	#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+	up_read(&kctx->process_mm->mmap_lock);
+	#else
 	up_read(&kctx->process_mm->mmap_sem);
+	#endif
 
 	mutex_lock(&kctx->jit_lock);
 	list_del_init(&reg->jit_node);
@@ -2027,6 +2035,7 @@ static int kbase_jd_user_buf_map(struct kbase_context *kctx,
 	struct device *dev;
 	unsigned long offset;
 	unsigned long local_size;
+	unsigned int gup_flags;
 
 	alloc = reg->gpu_alloc;
 	pa = kbase_get_gpu_phy_pages(reg);
@@ -2036,6 +2045,7 @@ static int kbase_jd_user_buf_map(struct kbase_context *kctx,
 	KBASE_DEBUG_ASSERT(alloc->type == KBASE_MEM_TYPE_IMPORTED_USER_BUF);
 
 	pages = alloc->imported.user_buf.pages;
+	gup_flags = (reg->flags & KBASE_REG_GPU_WR) ? FOLL_WRITE : 0;
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
 	pinned_pages = get_user_pages(NULL, mm,
@@ -2043,12 +2053,22 @@ static int kbase_jd_user_buf_map(struct kbase_context *kctx,
 			alloc->imported.user_buf.nr_pages,
 			reg->flags & KBASE_REG_GPU_WR,
 			0, pages, NULL);
-#else
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)
 	pinned_pages = get_user_pages_remote(NULL, mm,
 			address,
 			alloc->imported.user_buf.nr_pages,
 			reg->flags & KBASE_REG_GPU_WR,
 			0, pages, NULL);
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
+	pinned_pages = get_user_pages_remote(NULL, mm,
+			address,
+			alloc->imported.user_buf.nr_pages,
+			gup_flags, pages, NULL);
+#else
+	pinned_pages = get_user_pages_remote(mm,
+			address,
+			alloc->imported.user_buf.nr_pages,
+			gup_flags, pages, NULL, NULL);
 #endif
 
 	if (pinned_pages <= 0)
