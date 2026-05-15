@@ -648,7 +648,7 @@ static void kbase_mem_evictable_mark_reclaim(struct kbase_mem_phy_alloc *alloc)
 		/* Bulk update all the zones */
 		list_for_each_entry(zone_cache, &alloc->zone_cache, zone_node) {
 			zone_page_state_add(zone_cache->count,
-					zone_cache->zone, NR_SLAB_RECLAIMABLE);
+					zone_cache->zone, NR_SLAB_RECLAIMABLE_B);
 		}
 	} else {
 		/* Fall-back to page by page updates */
@@ -658,7 +658,7 @@ static void kbase_mem_evictable_mark_reclaim(struct kbase_mem_phy_alloc *alloc)
 			struct page *p = phys_to_page(alloc->pages[i]);
 			struct zone *zone = page_zone(p);
 
-			zone_page_state_add(1, zone, NR_SLAB_RECLAIMABLE);
+			zone_page_state_add(1, zone, NR_SLAB_RECLAIMABLE_B);
 		}
 	}
 
@@ -699,7 +699,7 @@ void kbase_mem_evictable_unmark_reclaim(struct kbase_mem_phy_alloc *alloc)
 		/* Bulk update all the zones */
 		list_for_each_entry(zone_cache, &alloc->zone_cache, zone_node) {
 			zone_page_state_add(-zone_cache->count,
-					zone_cache->zone, NR_SLAB_RECLAIMABLE);
+					zone_cache->zone, NR_SLAB_RECLAIMABLE_B);
 		}
 	} else {
 		/* Fall-back to page by page updates */
@@ -709,7 +709,7 @@ void kbase_mem_evictable_unmark_reclaim(struct kbase_mem_phy_alloc *alloc)
 			struct page *p = phys_to_page(alloc->pages[i]);
 			struct zone *zone = page_zone(p);
 
-			zone_page_state_add(-1, zone, NR_SLAB_RECLAIMABLE);
+			zone_page_state_add(-1, zone, NR_SLAB_RECLAIMABLE_B);
 		}
 	}
 
@@ -1205,13 +1205,9 @@ static struct kbase_va_region *kbase_mem_from_user_buffer(
 	/* We can't really store the page list because that would involve */
 	/* keeping the pages pinned - instead we pin/unpin around the job */
 	/* (as part of the external resources handling code) */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
-	faulted_pages = get_user_pages(current, current->mm, address, *va_pages,
-			reg->flags & KBASE_REG_GPU_WR, 0, NULL, NULL);
-#else
 	faulted_pages = get_user_pages(address, *va_pages,
-			reg->flags & KBASE_REG_GPU_WR, 0, NULL, NULL);
-#endif
+			(reg->flags & KBASE_REG_GPU_WR) ? FOLL_WRITE : 0,
+			NULL, NULL);
 	KBASE_MM_UP_READ(current->mm);
 
 	if (faulted_pages != *va_pages)
@@ -1606,7 +1602,10 @@ static int zap_range_nolock(struct mm_struct *mm,
 		unsigned long start, unsigned long end)
 {
 	struct vm_area_struct *vma;
-	int err = -EINVAL; /* in case end < start */
+	int err = 0;
+
+	if (end < start)
+		return -EINVAL;
 
 	while (start < end) {
 		unsigned long local_start;
@@ -1630,9 +1629,7 @@ static int zap_range_nolock(struct mm_struct *mm,
 		if (end < local_end)
 			local_end = end;
 
-		err = zap_vma_ptes(vma, local_start, local_end - local_start);
-		if (unlikely(err))
-			break;
+		zap_vma_ptes(vma, local_start, local_end - local_start);
 
 try_next:
 		/* go to next vma, if any */
@@ -1901,11 +1898,13 @@ static void kbase_cpu_vm_close(struct vm_area_struct *vma)
 KBASE_EXPORT_TEST_API(kbase_cpu_vm_close);
 
 
-static int kbase_cpu_vm_fault(struct vm_area_struct *vma, struct vm_fault *vmf)
+static vm_fault_t kbase_cpu_vm_fault(struct vm_fault *vmf)
 {
+	struct vm_area_struct *vma = vmf->vma;
 	struct kbase_cpu_mapping *map = vma->vm_private_data;
 	pgoff_t rel_pgoff;
 	size_t i;
+	vm_fault_t fault = VM_FAULT_NOPAGE;
 
 	KBASE_DEBUG_ASSERT(map);
 	KBASE_DEBUG_ASSERT(map->count > 0);
@@ -1914,7 +1913,7 @@ static int kbase_cpu_vm_fault(struct vm_area_struct *vma, struct vm_fault *vmf)
 
 	/* we don't use vmf->pgoff as it's affected by our mmap with
 	 * offset being a GPU VA or a cookie */
-	rel_pgoff = ((unsigned long)vmf->virtual_address - map->vm_start)
+	rel_pgoff = ((unsigned long)vmf->address - map->vm_start)
 			>> PAGE_SHIFT;
 
 	kbase_gpu_vm_lock(map->kctx);
@@ -1929,9 +1928,9 @@ static int kbase_cpu_vm_fault(struct vm_area_struct *vma, struct vm_fault *vmf)
 	for (i = rel_pgoff;
 	     i < MIN((vma->vm_end - vma->vm_start) >> PAGE_SHIFT,
 	     map->alloc->nents - map->page_off); i++) {
-		int ret = vm_insert_pfn(vma, map->vm_start + (i << PAGE_SHIFT),
+		fault = vmf_insert_pfn(vma, map->vm_start + (i << PAGE_SHIFT),
 		    PFN_DOWN(map->alloc->pages[map->page_off + i]));
-		if (ret < 0 && ret != -EBUSY)
+		if (fault != VM_FAULT_NOPAGE)
 			goto locked_bad_fault;
 	}
 
@@ -1941,7 +1940,7 @@ static int kbase_cpu_vm_fault(struct vm_area_struct *vma, struct vm_fault *vmf)
 
 locked_bad_fault:
 	kbase_gpu_vm_unlock(map->kctx);
-	return VM_FAULT_SIGBUS;
+	return fault;
 }
 
 static const struct vm_operations_struct kbase_vm_ops = {
@@ -2008,9 +2007,12 @@ static int kbase_cpu_mmap(struct kbase_va_region *reg, struct vm_area_struct *vm
 		for (i = 0; i < nr_pages; i++) {
 			unsigned long pfn = PFN_DOWN(page_array[i + start_off]);
 
-			err = vm_insert_pfn(vma, addr, pfn);
-			if (WARN_ON(err))
+			vm_fault_t vmf = vmf_insert_pfn(vma, addr, pfn);
+
+			if (WARN_ON(vmf != VM_FAULT_NOPAGE)) {
+				err = -EFAULT;
 				break;
+			}
 
 			addr += PAGE_SIZE;
 		}
