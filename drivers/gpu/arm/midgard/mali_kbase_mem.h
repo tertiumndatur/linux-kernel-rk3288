@@ -30,6 +30,7 @@
 #endif
 
 #include <linux/kref.h>
+#include <linux/compiler.h>
 #ifdef CONFIG_KDS
 #include <linux/kds.h>
 #endif				/* CONFIG_KDS */
@@ -548,7 +549,7 @@ void kbase_mem_pool_free_pages(struct kbase_mem_pool *pool, size_t nr_pages,
  */
 static inline size_t kbase_mem_pool_size(struct kbase_mem_pool *pool)
 {
-	return ACCESS_ONCE(pool->cur_size);
+	return READ_ONCE(pool->cur_size);
 }
 
 /**
