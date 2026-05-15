@@ -3062,9 +3062,23 @@ static int power_control_init(struct platform_device *pdev)
 			dev_err(&pdev->dev, "Failed to get clock\n");
 			goto fail;
 		}
-		dev_info(kbdev->dev, "Continuing without Mali clock control\n");
-		/* Allow probe to continue without clock. */
-	} else {
+
+		/* Fallback for DTs without clock-names = "clk_mali" */
+		kbdev->clock = clk_get(kbdev->dev, NULL);
+		if (IS_ERR_OR_NULL(kbdev->clock)) {
+			err = PTR_ERR(kbdev->clock);
+			kbdev->clock = NULL;
+			if (err == -EPROBE_DEFER) {
+				dev_err(&pdev->dev, "Failed to get unnamed clock\n");
+				goto fail;
+			}
+			dev_info(kbdev->dev,
+				"Continuing without Mali clock control\n");
+			/* Allow probe to continue without clock. */
+		}
+	}
+
+	if (kbdev->clock) {
 		err = clk_prepare_enable(kbdev->clock);
 		if (err) {
 			dev_err(kbdev->dev,
@@ -3684,11 +3698,13 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 #ifdef CONFIG_MALI_DEVFREQ
 	err = kbase_devfreq_init(kbdev);
 	if (err) {
-		dev_err(kbdev->dev, "Fevfreq initialization failed\n");
-		kbase_platform_device_remove(pdev);
-		return err;
+		dev_warn(kbdev->dev,
+			"Devfreq initialization failed (%d), continuing without devfreq\n",
+			err);
+		err = 0;
+	} else {
+		kbdev->inited_subsys |= inited_devfreq;
 	}
-	kbdev->inited_subsys |= inited_devfreq;
 #endif /* CONFIG_MALI_DEVFREQ */
 
 	kbdev->vinstr_ctx = kbase_vinstr_init(kbdev);
