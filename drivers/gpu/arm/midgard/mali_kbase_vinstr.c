@@ -25,6 +25,7 @@
 #include <linux/poll.h>
 #include <linux/preempt.h>
 #include <linux/slab.h>
+#include <linux/timekeeping.h>
 #include <linux/wait.h>
 
 #include <mali_kbase.h>
@@ -892,9 +893,9 @@ static void accum_clients(struct kbase_vinstr_context *vinstr_ctx)
  */
 static u64 kbasep_vinstr_get_timestamp(void)
 {
-	struct timespec ts;
+	struct timespec64 ts;
 
-	getrawmonotonic(&ts);
+	ktime_get_raw_ts64(&ts);
 	return (u64)ts.tv_sec * NSECS_IN_SEC + ts.tv_nsec;
 }
 

@@ -132,7 +132,7 @@ static int kbase_dump_cpu_gpu_time(struct kbase_jd_atom *katom)
 {
 	struct kbase_vmap_struct map;
 	void *user_result;
-	struct timespec ts;
+	struct timespec64 ts;
 	struct base_dump_cpu_gpu_counters data;
 	u64 system_time;
 	u64 cycle_counter;
@@ -927,10 +927,19 @@ static int kbase_mem_copy_from_extres(struct kbase_context *kctx,
 #ifdef CONFIG_DMA_SHARED_BUFFER
 	case KBASE_MEM_TYPE_IMPORTED_UMM: {
 		struct dma_buf *dma_buf = gpu_alloc->imported.umm.dma_buf;
+		struct sg_table *sgt = gpu_alloc->imported.umm.sgt;
+		struct scatterlist *sg;
+		unsigned int extres_page_idx = 0;
+		int sg_idx;
 
 		KBASE_DEBUG_ASSERT(dma_buf != NULL);
+		KBASE_DEBUG_ASSERT(sgt != NULL);
 		KBASE_DEBUG_ASSERT(dma_buf->size ==
 				   buf_data->nr_extres_pages * PAGE_SIZE);
+		if (!sgt) {
+			ret = -EINVAL;
+			goto out_unlock;
+		}
 
 		ret = dma_buf_begin_cpu_access(dma_buf,
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0) && !defined(CONFIG_CHROMEOS)
@@ -940,19 +949,35 @@ static int kbase_mem_copy_from_extres(struct kbase_context *kctx,
 		if (ret)
 			goto out_unlock;
 
-		for (i = 0; i < buf_data->nr_extres_pages; i++) {
+		for_each_sg(sgt->sgl, sg, sgt->nents, sg_idx) {
+			unsigned int sg_pages = PFN_UP(sg->length);
+			unsigned int page_idx;
+			struct page *base_page = sg_page(sg);
 
-			void *extres_page = dma_buf_kmap(dma_buf, i);
+			if (!base_page)
+				continue;
 
-			if (extres_page)
-				kbase_mem_copy_from_extres_page(kctx,
-						extres_page, pages,
-						buf_data->nr_pages,
-						&target_page_nr,
-						offset, &to_copy);
+			for (page_idx = 0;
+			     page_idx < sg_pages &&
+			     extres_page_idx < buf_data->nr_extres_pages;
+			     page_idx++, extres_page_idx++) {
+				struct page *extres_pg = nth_page(base_page, page_idx);
+				void *extres_page = kmap(extres_pg);
 
-			dma_buf_kunmap(dma_buf, i, extres_page);
-			if (target_page_nr >= buf_data->nr_pages)
+				if (extres_page)
+					kbase_mem_copy_from_extres_page(kctx,
+							extres_page, pages,
+							buf_data->nr_pages,
+							&target_page_nr,
+							offset, &to_copy);
+
+				kunmap(extres_pg);
+				if (target_page_nr >= buf_data->nr_pages)
+					break;
+			}
+
+			if (extres_page_idx >= buf_data->nr_extres_pages ||
+			    target_page_nr >= buf_data->nr_pages)
 				break;
 		}
 		dma_buf_end_cpu_access(dma_buf,
