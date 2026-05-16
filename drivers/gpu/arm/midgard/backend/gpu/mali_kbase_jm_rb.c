@@ -43,6 +43,20 @@ static void kbase_gpu_release_atom(struct kbase_device *kbdev,
 					struct kbase_jd_atom *katom,
 					ktime_t *end_timestamp);
 
+static bool kbase_atom_uses_raw_external_resource(struct kbase_jd_atom *katom)
+{
+	u16 i;
+
+	for (i = 0; i < katom->nr_extres; i++) {
+		struct kbase_mem_phy_alloc *alloc = katom->extres[i].alloc;
+
+		if (alloc && alloc->type == KBASE_MEM_TYPE_RAW)
+			return true;
+	}
+
+	return false;
+}
+
 /**
  * kbase_gpu_enqueue_atom - Enqueue an atom in the HW access ringbuffer
  * @kbdev: Device pointer
@@ -1201,6 +1215,16 @@ void kbase_gpu_complete_hw(struct kbase_device *kbdev, int js,
 
 	lockdep_assert_held(&kbdev->hwaccess_lock);
 
+	if (completion_code == BASE_JD_EVENT_DONE &&
+	    kbase_atom_uses_raw_external_resource(katom) &&
+	    katom->affinity &&
+	    !katom->need_cache_flush_cores_retained) {
+		dev_info_ratelimited(kbdev->dev,
+				     "mali_kbase: RAW external resource completed, flushing GPU caches\n");
+		katom->need_cache_flush_cores_retained = katom->affinity;
+		kbase_pm_request_cores(kbdev, false, katom->affinity);
+	}
+
 	if (kbase_hw_has_issue(kbdev, BASE_HW_ISSUE_6787) &&
 			completion_code != BASE_JD_EVENT_DONE &&
 			!(completion_code & BASE_JD_SW_EVENT)) {
@@ -1813,6 +1837,5 @@ void kbase_gpu_dump_slots(struct kbase_device *kbdev)
 
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 }
-
 
 

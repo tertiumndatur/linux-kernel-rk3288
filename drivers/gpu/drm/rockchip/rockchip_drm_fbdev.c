@@ -251,13 +251,6 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	fbi->fix.smem_start = fb_phys;
 	fbi->fix.smem_len = rk_obj->base.size;
 
-	if (rk_obj->kvaddr) {
-		memset(rk_obj->kvaddr, 0, rk_obj->base.size);
-		DRM_DEV_INFO(dev->dev,
-			     "fbdev cleared kvaddr=%p size=%zu\n",
-			     rk_obj->kvaddr, rk_obj->base.size);
-	}
-
 	DRM_DEV_INFO(dev->dev,
 		     "fbdev smem_start=0x%08lx smem_len=%u line_length=%u yres_virtual=%u flags=0x%x\n",
 		     fbi->fix.smem_start, fbi->fix.smem_len,
