@@ -2325,6 +2325,8 @@ struct kbase_mem_phy_alloc *kbase_map_external_resource(
 		break;
 	}
 #endif
+	case KBASE_MEM_TYPE_RAW:
+		break;
 	default:
 		goto exit;
 	}

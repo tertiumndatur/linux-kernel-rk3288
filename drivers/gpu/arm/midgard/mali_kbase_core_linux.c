@@ -401,14 +401,16 @@ static int kbase_dispatch(struct kbase_context *kctx, void * const args, u32 arg
 				phandle = mem_import->phandle.value;
 
 			dev_info(kbdev->dev,
-				 "mali_kbase: MEM_IMPORT_IN type=%u(%s) phandle=0x%08x flags=0x%llx\n",
+				 "mali_kbase: MEM_IMPORT_IN type=%u(%s) phandle=0x%08x flags=0x%llx gpu_va=0x%llx va_pages=%llu\n",
 				 mem_import->type,
 				 mem_import->type == BASE_MEM_IMPORT_TYPE_UMP ? "UMP" :
 				 mem_import->type == BASE_MEM_IMPORT_TYPE_UMM ? "UMM" :
 				 mem_import->type == BASE_MEM_IMPORT_TYPE_USER_BUFFER ?
 				 "USER_BUFFER" : "INVALID",
 				 mem_import->phandle.compat_value,
-				 (unsigned long long)mem_import->flags);
+				 (unsigned long long)mem_import->flags,
+				 (unsigned long long)mem_import->gpu_va,
+				 (unsigned long long)mem_import->va_pages);
 
 			if (mem_import->type == BASE_MEM_IMPORT_TYPE_UMM &&
 			    phandle) {

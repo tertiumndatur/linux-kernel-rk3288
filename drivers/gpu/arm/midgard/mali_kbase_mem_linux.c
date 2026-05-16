@@ -30,6 +30,7 @@
 #include <linux/fs.h>
 #include <linux/version.h>
 #include <linux/dma-mapping.h>
+#include <linux/sizes.h>
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)) && \
 	(LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0))
 #include <linux/dma-attrs.h>
@@ -1027,6 +1028,63 @@ bad_flags:
 #endif				/* CONFIG_UMP */
 
 #ifdef CONFIG_DMA_SHARED_BUFFER
+static struct kbase_va_region *kbase_mem_from_phys_fb(
+		struct kbase_context *kctx, phys_addr_t phys, u64 *va_pages,
+		u64 *flags)
+{
+	struct kbase_va_region *reg;
+	u64 pages = *va_pages;
+	u64 i;
+
+	if (!PAGE_ALIGNED(phys))
+		return NULL;
+
+	if (!pages)
+		pages = SZ_12M >> PAGE_SHIFT;
+
+	reg = kbase_alloc_free_region(kctx, 0, pages, KBASE_REG_ZONE_CUSTOM_VA);
+	if (!reg)
+		return NULL;
+
+	reg->gpu_alloc = kbase_alloc_create(pages, KBASE_MEM_TYPE_RAW);
+	if (IS_ERR_OR_NULL(reg->gpu_alloc))
+		goto no_alloc_obj;
+
+	reg->cpu_alloc = kbase_mem_phy_alloc_get(reg->gpu_alloc);
+
+	reg->flags &= ~KBASE_REG_FREE;
+	reg->flags |= KBASE_REG_GPU_NX;
+	reg->flags &= ~KBASE_REG_GROWABLE;
+
+	if (*flags & BASE_MEM_PROT_CPU_WR)
+		reg->flags |= KBASE_REG_CPU_WR;
+	if (*flags & BASE_MEM_PROT_CPU_RD)
+		reg->flags |= KBASE_REG_CPU_RD;
+	if (*flags & BASE_MEM_PROT_GPU_WR)
+		reg->flags |= KBASE_REG_GPU_WR;
+	if (*flags & BASE_MEM_PROT_GPU_RD)
+		reg->flags |= KBASE_REG_GPU_RD;
+
+	for (i = 0; i < pages; i++)
+		reg->gpu_alloc->pages[i] = phys + (i << PAGE_SHIFT);
+
+	reg->gpu_alloc->nents = pages;
+	reg->extent = 0;
+	*va_pages = pages;
+	*flags |= KBASE_MEM_IMPORT_HAVE_PAGES;
+
+	dev_info(kctx->kbdev->dev,
+		 "mali_kbase: imported physical fb phys=0x%llx pages=%llu flags=0x%llx\n",
+		 (unsigned long long)phys, (unsigned long long)pages,
+		 (unsigned long long)*flags);
+
+	return reg;
+
+no_alloc_obj:
+	kfree(reg);
+	return NULL;
+}
+
 static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, int fd, u64 *va_pages, u64 *flags)
 {
 	struct kbase_va_region *reg;
@@ -1035,8 +1093,12 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 	bool shared_zone = false;
 
 	dma_buf = dma_buf_get(fd);
-	if (IS_ERR_OR_NULL(dma_buf))
+	if (IS_ERR_OR_NULL(dma_buf)) {
+		if ((fd & (PAGE_SIZE - 1)) == 0)
+			return kbase_mem_from_phys_fb(kctx, (phys_addr_t)fd,
+						      va_pages, flags);
 		goto no_buf;
+	}
 
 	dma_attachment = dma_buf_attach(dma_buf, kctx->kbdev->dev);
 	if (!dma_attachment)
