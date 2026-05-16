@@ -262,7 +262,7 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 			     "fbdev memset kvaddr=%p size=%zu (framebuffer cleared)\n",
 			     rk_obj->kvaddr, rk_obj->base.size);
 	} else {
-		DRM_DEV_WARN(dev->dev,
+		DRM_DEV_INFO(dev->dev,
 			     "fbdev kvaddr is NULL: framebuffer NOT cleared, stripes may appear\n");
 	}
 
