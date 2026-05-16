@@ -2219,9 +2219,16 @@ int kbase_mmap(struct file *file, struct vm_area_struct *vma)
 	int free_on_close = 0;
 	struct device *dev = kctx->kbdev->dev;
 	size_t aligned_offset = 0;
+	static atomic_t mmap_log_count = ATOMIC_INIT(0);
+	bool log_this_mmap = atomic_inc_return(&mmap_log_count) <= 64;
 
 	dev_dbg(dev, "kbase_mmap\n");
 	nr_pages = (vma->vm_end - vma->vm_start) >> PAGE_SHIFT;
+	if (log_this_mmap)
+		dev_info(dev,
+			 "mali_kbase: mmap start=0x%lx end=0x%lx pages=%zu pgoff=0x%lx flags=0x%lx\n",
+			 vma->vm_start, vma->vm_end, nr_pages, vma->vm_pgoff,
+			 vma->vm_flags);
 
 	/* strip away corresponding VM_MAY% flags to the VM_% flags requested */
 	vma->vm_flags &= ~((vma->vm_flags & (VM_READ | VM_WRITE)) << 4);
@@ -2433,6 +2440,10 @@ out_unlock:
 out:
 	if (err)
 		dev_err(dev, "mmap failed %d\n", err);
+	else if (log_this_mmap)
+		dev_info(dev,
+			 "mali_kbase: mmap ok pgoff=0x%lx pages=%zu aligned_offset=0x%zx free_on_close=%d\n",
+			 vma->vm_pgoff, nr_pages, aligned_offset, free_on_close);
 
 	return err;
 }
@@ -2834,4 +2845,3 @@ void kbase_va_free(struct kbase_context *kctx, struct kbase_hwc_dma_mapping *han
 #endif
 }
 KBASE_EXPORT_SYMBOL(kbase_va_free);
-

@@ -1325,6 +1325,67 @@ static int kbase_release(struct inode *inode, struct file *filp)
 
 #define CALL_MAX_SIZE 536
 
+static const char *kbase_ioctl_name(unsigned int type, unsigned int nr)
+{
+	if (type == 0x80 && nr == 0)
+		return "CHECK_VERSION";
+
+	switch (nr) {
+	case 0:
+		return "MEM_ALLOC";
+	case 1:
+		return "MEM_IMPORT";
+	case 2:
+		return "MEM_COMMIT";
+	case 3:
+		return "MEM_QUERY";
+	case 4:
+		return "MEM_FREE";
+	case 5:
+		return "MEM_FLAGS_CHANGE";
+	case 6:
+		return "MEM_ALIAS";
+	case 8:
+		return "SYNC";
+	case 9:
+		return "POST_TERM";
+	case 10:
+		return "HWCNT_SETUP";
+	case 11:
+		return "HWCNT_DUMP";
+	case 12:
+		return "HWCNT_CLEAR";
+	case 14:
+		return "GPU_PROPS_REG_DUMP";
+	case 15:
+		return "FIND_CPU_OFFSET";
+	case 16:
+		return "GET_VERSION";
+	case 18:
+		return "SET_FLAGS";
+	case 23:
+		return "FENCE_VALIDATE";
+	case 24:
+		return "STREAM_CREATE";
+	case 28:
+		return "JOB_SUBMIT";
+	case 29:
+		return "DISJOINT_QUERY";
+	case 31:
+		return "GET_CONTEXT_ID";
+	case 36:
+		return "HWCNT_READER_SETUP";
+	case 38:
+		return "SOFT_EVENT_UPDATE";
+	case 39:
+		return "MEM_JIT_INIT";
+	case 40:
+		return "TLSTREAM_ACQUIRE";
+	default:
+		return "UNKNOWN";
+	}
+}
+
 static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	u64 msg[(CALL_MAX_SIZE + 7) >> 3] = { 0xdeadbeefdeadbeefull };	/* alignment fixup */
@@ -1333,6 +1394,7 @@ static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	union uk_header *ukh = (union uk_header *)msg;
 	static atomic_t ioctl_log_count = ATOMIC_INIT(0);
 	int dispatch_ret;
+	bool log_this_ioctl;
 
 	if (size > CALL_MAX_SIZE)
 		return -ENOTTY;
@@ -1343,10 +1405,31 @@ static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	}
 
 	dispatch_ret = kbase_dispatch(kctx, &msg, size);
-	if (atomic_inc_return(&ioctl_log_count) <= 64)
+	log_this_ioctl = atomic_inc_return(&ioctl_log_count) <= 64;
+	if (log_this_ioctl)
 		dev_info(kctx->kbdev->dev,
-			 "mali_kbase: ioctl cmd=0x%x id=%u size=%u dispatch_ret=%d uk_ret=%u\n",
-			 cmd, ukh->id, size, dispatch_ret, ukh->ret);
+			 "mali_kbase: ioctl cmd=0x%x type=0x%x nr=%u(%s) id=%u size=%u dispatch_ret=%d uk_ret=%u\n",
+			 cmd, _IOC_TYPE(cmd), _IOC_NR(cmd),
+			 kbase_ioctl_name(_IOC_TYPE(cmd), _IOC_NR(cmd)), ukh->id, size,
+			 dispatch_ret, ukh->ret);
+	if (log_this_ioctl && _IOC_TYPE(cmd) == 0x82 && _IOC_NR(cmd) == 0) {
+		struct kbase_uk_mem_alloc *mem = (struct kbase_uk_mem_alloc *)msg;
+
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: MEM_ALLOC va_pages=%llu commit=%llu extent=%llu flags=0x%llx gpu_va=0x%llx align=%u\n",
+			 (unsigned long long)mem->va_pages,
+			 (unsigned long long)mem->commit_pages,
+			 (unsigned long long)mem->extent,
+			 (unsigned long long)mem->flags,
+			 (unsigned long long)mem->gpu_va, mem->va_alignment);
+	}
+	if (log_this_ioctl && _IOC_TYPE(cmd) == 0x82 && _IOC_NR(cmd) == 4) {
+		struct kbase_uk_mem_free *mem = (struct kbase_uk_mem_free *)msg;
+
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: MEM_FREE gpu_addr=0x%llx\n",
+			 (unsigned long long)mem->gpu_addr);
+	}
 
 	if (dispatch_ret != 0) {
 		dev_err(kctx->kbdev->dev,
