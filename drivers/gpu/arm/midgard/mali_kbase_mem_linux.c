@@ -1036,7 +1036,7 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	static unsigned int import_index;
 	const unsigned int fb_frame_pages = (800 * 1280 * 4) >> PAGE_SHIFT;
 	const unsigned int fb_frame_count = 3;
-	const unsigned int fb_total_pages = fb_frame_pages * fb_frame_count;
+	const unsigned int fb_total_pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
 	struct kbase_va_region *reg;
 	unsigned int index;
 	unsigned int pages = fb_total_pages;
