@@ -40,9 +40,34 @@ static int rockchip_fbdev_release(struct fb_info *info, int user)
 static int rockchip_fbdev_check_var(struct fb_var_screeninfo *var,
 				    struct fb_info *info)
 {
-	int ret;
+	u64 requested_size;
+	int ret = 0;
 
-	ret = drm_fb_helper_check_var(var, info);
+	if (var->pixclock)
+		var->pixclock = 0;
+
+	var->bits_per_pixel = info->var.bits_per_pixel;
+	var->red = info->var.red;
+	var->green = info->var.green;
+	var->blue = info->var.blue;
+	var->transp = info->var.transp;
+	var->grayscale = info->var.grayscale;
+	var->nonstd = info->var.nonstd;
+
+	if (var->xres != info->var.xres || var->yres != info->var.yres ||
+	    var->xres_virtual < var->xres ||
+	    var->yres_virtual < var->yres ||
+	    var->xoffset + var->xres > var->xres_virtual ||
+	    var->yoffset + var->yres > var->yres_virtual) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	requested_size = (u64)info->fix.line_length * var->yres_virtual;
+	if (requested_size > info->fix.smem_len)
+		ret = -EINVAL;
+
+out:
 	pr_info("rockchipdrmfb: check_var %ux%u virt=%ux%u offs=%u,%u bpp=%u ret=%d\n",
 		var->xres, var->yres, var->xres_virtual, var->yres_virtual,
 		var->xoffset, var->yoffset, var->bits_per_pixel, ret);
