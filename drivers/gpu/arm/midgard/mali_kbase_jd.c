@@ -426,6 +426,15 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 		 * */
 		katom->extres[res_no].gpu_address = reg->start_pfn << PAGE_SHIFT; /* save the start_pfn (as an address, not pfn) to use fast lookup later */
 		katom->extres[res_no].alloc = alloc;
+		if (alloc->type == KBASE_MEM_TYPE_RAW)
+			dev_info(katom->kctx->kbdev->dev,
+				 "mali_kbase: RAW extres atom=%p res=%u user=0x%llx reg_gpu=0x%llx start_pfn=0x%llx first_phys=0x%llx nr_pages=%zu exclusive=%d\n",
+				 katom, res_no,
+				 (unsigned long long)res->ext_resource,
+				 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
+				 (unsigned long long)reg->start_pfn,
+				 (unsigned long long)alloc->pages[0],
+				 alloc->nr_pages, exclusive);
 	}
 	/* successfully parsed the extres array */
 	/* drop the vm lock before we call into kds */

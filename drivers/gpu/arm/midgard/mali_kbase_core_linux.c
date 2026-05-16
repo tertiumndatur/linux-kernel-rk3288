@@ -546,8 +546,14 @@ copy_failed:
 			if (kbase_mem_query(kctx, query->gpu_addr,
 					query->query, &query->value) != 0)
 				ukh->ret = MALI_ERROR_FUNCTION_FAILED;
-			else
+			else {
+				dev_info(kbdev->dev,
+					 "mali_kbase: MEM_QUERY gpu=0x%llx query=%d value=0x%llx\n",
+					 (unsigned long long)query->gpu_addr,
+					 query->query,
+					 (unsigned long long)query->value);
 				ukh->ret = MALI_ERROR_NONE;
+			}
 			break;
 		}
 		break;
