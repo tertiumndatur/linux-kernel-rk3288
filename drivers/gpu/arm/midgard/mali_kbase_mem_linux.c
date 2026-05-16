@@ -1210,6 +1210,11 @@ static struct kbase_va_region *kbase_mem_from_user_buffer(
 			NULL, NULL);
 	KBASE_MM_UP_READ(current->mm);
 
+	dev_info(kctx->kbdev->dev,
+		 "mali_kbase: USER_BUF gup addr=0x%lx size=%lu va_pages=%llu faulted=%ld flags=0x%llx\n",
+		 address, size, (unsigned long long)*va_pages, faulted_pages,
+		 (unsigned long long)*flags);
+
 	if (faulted_pages != *va_pages)
 		goto fault_mismatch;
 
