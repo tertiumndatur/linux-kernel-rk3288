@@ -1039,10 +1039,10 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	const unsigned int fb_total_pages = fb_frame_pages * fb_frame_count;
 	struct kbase_va_region *reg;
 	unsigned int index;
-	u64 pages = fb_total_pages;
+	unsigned int pages = fb_total_pages;
 	phys_addr_t fb_base = phys;
-	u64 page_index;
-	u64 i;
+	unsigned int page_index;
+	unsigned int i;
 
 	if (!PAGE_ALIGNED(phys))
 		return NULL;
@@ -1081,7 +1081,10 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		reg->flags |= KBASE_REG_GPU_RD;
 
 	for (i = 0; i < pages; i++) {
-		u64 fb_page = (page_index + i) % fb_total_pages;
+		unsigned int fb_page = page_index + i;
+
+		if (fb_page >= fb_total_pages)
+			fb_page -= fb_total_pages;
 
 		reg->gpu_alloc->pages[i] = fb_base + (fb_page << PAGE_SHIFT);
 	}
