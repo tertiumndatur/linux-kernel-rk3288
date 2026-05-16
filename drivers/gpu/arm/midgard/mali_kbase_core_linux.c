@@ -168,6 +168,9 @@ static void kbase_create_timeline_objects(struct kbase_context *kctx)
 
 static void kbase_api_handshake(struct uku_version_check_args *version)
 {
+	u16 requested_major = version->major;
+	u16 requested_minor = version->minor;
+
 	switch (version->major) {
 #ifdef BASE_LEGACY_UK6_SUPPORT
 	case 6:
@@ -215,6 +218,10 @@ static void kbase_api_handshake(struct uku_version_check_args *version)
 		version->minor = BASE_UK_VERSION_MINOR;
 		break;
 	}
+
+	pr_info_once("mali_kbase: UK API handshake requested %u.%u, returned %u.%u\n",
+		     requested_major, requested_minor, version->major,
+		     version->minor);
 }
 
 /**
@@ -1193,6 +1200,9 @@ static int kbase_open(struct inode *inode, struct file *filp)
 	if (!kbdev)
 		return -ENODEV;
 
+	dev_info_once(kbdev->dev, "mali_kbase: /dev/%s opened minor=%u\n",
+		      kbdev->devname, iminor(inode));
+
 	kctx = kbase_create_context(kbdev, is_compat_task());
 	if (!kctx) {
 		ret = -ENOMEM;
@@ -1329,8 +1339,12 @@ static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return -EFAULT;
 	}
 
-	if (kbase_dispatch(kctx, &msg, size) != 0)
+	if (kbase_dispatch(kctx, &msg, size) != 0) {
+		dev_err(kctx->kbdev->dev,
+			"mali_kbase: ioctl cmd=0x%x size=%u failed\n",
+			cmd, size);
 		return -EFAULT;
+	}
 
 	if (0 != copy_to_user((void __user *)arg, &msg, size)) {
 		dev_err(kctx->kbdev->dev, "failed to copy results of UK call back to user space\n");
