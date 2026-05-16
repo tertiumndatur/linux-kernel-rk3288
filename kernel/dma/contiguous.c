@@ -441,29 +441,4 @@ static int __init rmem_cma_setup(struct reserved_mem *rmem)
 	return 0;
 }
 RESERVEDMEM_OF_DECLARE(cma, "shared-dma-pool", rmem_cma_setup);
-
-static int __init rockchip_framebuffer_rmem_setup(struct reserved_mem *rmem)
-{
-	struct cma *cma;
-	int err;
-
-	err = cma_init_reserved_mem(rmem->base, rmem->size, 0, rmem->name, &cma);
-	if (err) {
-		pr_err("Reserved memory: unable to setup Rockchip framebuffer CMA region\n");
-		return err;
-	}
-
-	dma_contiguous_early_fixup(rmem->base, rmem->size);
-	dma_contiguous_default_area = cma;
-
-	rmem->ops = &rmem_cma_ops;
-	rmem->priv = cma;
-
-	pr_info("rockchip_framebuffer_rmem_device_init: initializing with base address %pa size=0x%08lx\n",
-		&rmem->base, (unsigned long)rmem->size);
-
-	return 0;
-}
-RESERVEDMEM_OF_DECLARE(rockchip_framebuffer, "rockchip,framebuffer-memory",
-		       rockchip_framebuffer_rmem_setup);
 #endif

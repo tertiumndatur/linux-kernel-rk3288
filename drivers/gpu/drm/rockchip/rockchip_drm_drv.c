@@ -12,6 +12,7 @@
 #include <linux/module.h>
 #include <linux/of_graph.h>
 #include <linux/of_platform.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/component.h>
 #include <linux/console.h>
 #include <linux/iommu.h>
@@ -141,6 +142,8 @@ static int rockchip_drm_bind(struct device *dev)
 	INIT_LIST_HEAD(&private->psr_list);
 	mutex_init(&private->psr_list_lock);
 
+	of_reserved_mem_device_init(dev);
+
 	ret = rockchip_drm_init_iommu(drm_dev);
 	if (ret)
 		goto err_free;
@@ -182,6 +185,7 @@ err_unbind_all:
 err_iommu_cleanup:
 	rockchip_iommu_cleanup(drm_dev);
 err_free:
+	of_reserved_mem_device_release(dev);
 	drm_dev_put(drm_dev);
 	return ret;
 }
@@ -198,6 +202,7 @@ static void rockchip_drm_unbind(struct device *dev)
 	drm_atomic_helper_shutdown(drm_dev);
 	component_unbind_all(dev, drm_dev);
 	rockchip_iommu_cleanup(drm_dev);
+	of_reserved_mem_device_release(dev);
 
 	drm_dev_put(drm_dev);
 }

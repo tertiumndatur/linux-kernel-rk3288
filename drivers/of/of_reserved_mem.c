@@ -22,6 +22,7 @@
 #include <linux/slab.h>
 #include <linux/memblock.h>
 #include <linux/kmemleak.h>
+#include <linux/cma.h>
 
 #include "of_private.h"
 
@@ -198,6 +199,45 @@ static int __init __reserved_mem_init_node(struct reserved_mem *rmem)
 	}
 	return ret;
 }
+
+#ifdef CONFIG_CMA
+static int rockchip_framebuffer_rmem_device_init(struct reserved_mem *rmem,
+						 struct device *dev)
+{
+	return 0;
+}
+
+static void rockchip_framebuffer_rmem_device_release(struct reserved_mem *rmem,
+						     struct device *dev)
+{
+}
+
+static const struct reserved_mem_ops rockchip_framebuffer_rmem_ops = {
+	.device_init = rockchip_framebuffer_rmem_device_init,
+	.device_release = rockchip_framebuffer_rmem_device_release,
+};
+
+static int __init rockchip_framebuffer_rmem_setup(struct reserved_mem *rmem)
+{
+	struct cma *cma;
+	int err;
+
+	printk(KERN_INFO
+	       "rockchip_framebuffer_rmem_device_init: initializing with base address %pa size=0x%08lx\n",
+	       &rmem->base, (unsigned long)rmem->size);
+
+	err = cma_init_reserved_mem(rmem->base, rmem->size, 0, rmem->name, &cma);
+	if (err)
+		return err;
+
+	rmem->ops = &rockchip_framebuffer_rmem_ops;
+	rmem->priv = cma;
+
+	return 0;
+}
+RESERVEDMEM_OF_DECLARE(rockchip_framebuffer, "rockchip,framebuffer-memory",
+		       rockchip_framebuffer_rmem_setup);
+#endif
 
 static int __init __rmem_cmp(const void *a, const void *b)
 {
