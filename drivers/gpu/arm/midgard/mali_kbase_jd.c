@@ -429,18 +429,27 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 		 * */
 		katom->extres[res_no].gpu_address = reg->start_pfn << PAGE_SHIFT; /* save the start_pfn (as an address, not pfn) to use fast lookup later */
 		katom->extres[res_no].alloc = alloc;
-		if (alloc->type == KBASE_MEM_TYPE_RAW)
+		if (alloc->type == KBASE_MEM_TYPE_RAW) {
+			u64 reg_gpu = reg->start_pfn << PAGE_SHIFT;
+			u64 offset = ext_addr - reg_gpu;
+			u64 page_index = offset >> PAGE_SHIFT;
+			u64 ext_phys = page_index < alloc->nents ?
+				alloc->pages[page_index] : 0;
+
 			dev_info(katom->kctx->kbdev->dev,
-				 "mali_kbase: RAW extres atom=%p res=%u user=0x%llx addr=0x%llx offset=0x%llx reg_gpu=0x%llx start_pfn=0x%llx first_phys=0x%llx nr_pages=%zu exclusive=%d\n",
+				 "mali_kbase: RAW extres atom=%p res=%u user=0x%llx addr=0x%llx offset=0x%llx page_index=%llu reg_gpu=0x%llx start_pfn=0x%llx first_phys=0x%llx ext_phys=0x%llx last_phys=0x%llx nr_pages=%zu exclusive=%d\n",
 				 katom, res_no,
 				 (unsigned long long)ext_resource,
 				 (unsigned long long)ext_addr,
-				 (unsigned long long)(ext_addr -
-					 (reg->start_pfn << PAGE_SHIFT)),
-				 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
+				 (unsigned long long)offset,
+				 (unsigned long long)page_index,
+				 (unsigned long long)reg_gpu,
 				 (unsigned long long)reg->start_pfn,
 				 (unsigned long long)alloc->pages[0],
+				 (unsigned long long)ext_phys,
+				 (unsigned long long)alloc->pages[alloc->nents - 1],
 				 alloc->nents, exclusive);
+		}
 	}
 	/* successfully parsed the extres array */
 	/* drop the vm lock before we call into kds */

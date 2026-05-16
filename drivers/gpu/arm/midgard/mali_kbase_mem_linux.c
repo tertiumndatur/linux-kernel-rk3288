@@ -1031,8 +1031,12 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		struct kbase_context *kctx, phys_addr_t phys, u64 *va_pages,
 		u64 *flags)
 {
+	static unsigned int raw_fb_import_seq;
 	struct kbase_va_region *reg;
 	u64 pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
+	phys_addr_t page1_phys;
+	phys_addr_t page2_phys;
+	unsigned int seq;
 	unsigned int i;
 
 	if (!PAGE_ALIGNED(phys))
@@ -1068,12 +1072,21 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	reg->extent = 0;
 	*va_pages = pages;
 	*flags |= KBASE_MEM_IMPORT_HAVE_PAGES;
+	seq = ++raw_fb_import_seq;
+	page1_phys = pages > 1000 ? reg->gpu_alloc->pages[1000] : 0;
+	page2_phys = pages > 2000 ? reg->gpu_alloc->pages[2000] : 0;
 
 	dev_info(kctx->kbdev->dev,
-		 "mali_kbase: imported physical fb phys=0x%llx pages=%llu flags=0x%llx\n",
+		 "mali_kbase: imported physical fb seq=%u reg_gpu=0x%llx phys=0x%llx pages=%llu flags=0x%llx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx\n",
+		 seq,
+		 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 		 (unsigned long long)phys,
 		 (unsigned long long)pages,
-		 (unsigned long long)*flags);
+		 (unsigned long long)*flags,
+		 (unsigned long long)reg->gpu_alloc->pages[0],
+		 (unsigned long long)page1_phys,
+		 (unsigned long long)page2_phys,
+		 (unsigned long long)reg->gpu_alloc->pages[pages - 1]);
 
 	return reg;
 

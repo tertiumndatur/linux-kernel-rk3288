@@ -448,6 +448,19 @@ static int kbase_dispatch(struct kbase_context *kctx, void * const args, u32 arg
 					&mem_import->flags)) {
 				mem_import->type = BASE_MEM_IMPORT_TYPE_INVALID;
 				ukh->ret = MALI_ERROR_FUNCTION_FAILED;
+				dev_info(kbdev->dev,
+					 "mali_kbase: MEM_IMPORT_OUT failed type=%u gpu_va=0x%llx va_pages=%llu flags=0x%llx\n",
+					 mem_import->type,
+					 (unsigned long long)mem_import->gpu_va,
+					 (unsigned long long)mem_import->va_pages,
+					 (unsigned long long)mem_import->flags);
+			} else {
+				dev_info(kbdev->dev,
+					 "mali_kbase: MEM_IMPORT_OUT ok type=%u gpu_va=0x%llx va_pages=%llu flags=0x%llx\n",
+					 mem_import->type,
+					 (unsigned long long)mem_import->gpu_va,
+					 (unsigned long long)mem_import->va_pages,
+					 (unsigned long long)mem_import->flags);
 			}
 			break;
 	}

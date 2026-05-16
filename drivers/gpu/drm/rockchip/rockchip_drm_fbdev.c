@@ -25,10 +25,16 @@
 
 static int rockchip_fbdev_open(struct fb_info *info, int user)
 {
-	pr_info("rockchipdrmfb: open user=%d smem_start=0x%08lx smem_len=%u line_length=%u virt=%ux%u flags=0x%x\n",
+	u64 visible_phys = (u64)info->fix.smem_start +
+		(u64)info->var.yoffset * info->fix.line_length +
+		(u64)info->var.xoffset * (info->var.bits_per_pixel >> 3);
+
+	pr_info("rockchipdrmfb: open user=%d smem_start=0x%08lx smem_len=%u line_length=%u visible_phys=0x%llx var=%ux%u virt=%ux%u offs=%u,%u bpp=%u flags=0x%x\n",
 		user, info->fix.smem_start, info->fix.smem_len,
-		info->fix.line_length, info->var.xres_virtual,
-		info->var.yres_virtual, info->flags);
+		info->fix.line_length, (unsigned long long)visible_phys,
+		info->var.xres, info->var.yres, info->var.xres_virtual,
+		info->var.yres_virtual, info->var.xoffset,
+		info->var.yoffset, info->var.bits_per_pixel, info->flags);
 
 	return 0;
 }
@@ -43,7 +49,7 @@ static int rockchip_fbdev_release(struct fb_info *info, int user)
 static int rockchip_fbdev_check_var(struct fb_var_screeninfo *var,
 				    struct fb_info *info)
 {
-	u64 requested_size;
+	u64 requested_size = 0;
 	int ret = 0;
 
 	if (var->pixclock)
@@ -71,9 +77,11 @@ static int rockchip_fbdev_check_var(struct fb_var_screeninfo *var,
 		ret = -EINVAL;
 
 out:
-	pr_info("rockchipdrmfb: check_var %ux%u virt=%ux%u offs=%u,%u bpp=%u ret=%d\n",
+	pr_info("rockchipdrmfb: check_var %ux%u virt=%ux%u offs=%u,%u bpp=%u line=%u req=%llu smem=%u ret=%d\n",
 		var->xres, var->yres, var->xres_virtual, var->yres_virtual,
-		var->xoffset, var->yoffset, var->bits_per_pixel, ret);
+		var->xoffset, var->yoffset, var->bits_per_pixel,
+		info->fix.line_length, (unsigned long long)requested_size,
+		info->fix.smem_len, ret);
 
 	return ret;
 }
@@ -91,12 +99,18 @@ static int rockchip_fbdev_set_par(struct fb_info *info)
 static int rockchip_fbdev_pan_display(struct fb_var_screeninfo *var,
 				      struct fb_info *info)
 {
+	u64 visible_phys = (u64)info->fix.smem_start +
+		(u64)var->yoffset * info->fix.line_length +
+		(u64)var->xoffset * (var->bits_per_pixel >> 3);
+	u32 page = var->yres ? var->yoffset / var->yres : 0;
 	int ret;
 
 	ret = drm_fb_helper_pan_display(var, info);
-	pr_info("rockchipdrmfb: pan_display offs=%u,%u virt=%ux%u ret=%d\n",
-		var->xoffset, var->yoffset, var->xres_virtual,
-		var->yres_virtual, ret);
+	pr_info("rockchipdrmfb: pan_display offs=%u,%u page=%u visible_phys=0x%llx virt=%ux%u line=%u ret=%d\n",
+		var->xoffset, var->yoffset, page,
+		(unsigned long long)visible_phys,
+		var->xres_virtual, var->yres_virtual,
+		info->fix.line_length, ret);
 
 	return ret;
 }
@@ -109,8 +123,15 @@ static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 
 	if (cmd == ROCKCHIP_FBIOGET_PHYS) {
 		phys = (__u64)info->fix.smem_start;
-		pr_info("rockchipdrmfb: FBIOGET_PHYS smem_start=0x%llx\n",
-			phys);
+		pr_info("rockchipdrmfb: FBIOGET_PHYS smem_start=0x%llx smem_len=%u line=%u page0=0x%llx page1=0x%llx page2=0x%llx current_offs=%u,%u\n",
+			(unsigned long long)phys, info->fix.smem_len,
+			info->fix.line_length,
+			(unsigned long long)phys,
+			(unsigned long long)(phys +
+				(u64)info->fix.line_length * info->var.yres),
+			(unsigned long long)(phys +
+				(u64)info->fix.line_length * info->var.yres * 2),
+			info->var.xoffset, info->var.yoffset);
 
 		if (copy_to_user((__u64 __user *)arg, &phys, sizeof(phys)))
 			return -EFAULT;
@@ -131,9 +152,10 @@ static int rockchip_fbdev_mmap(struct fb_info *info,
 	struct rockchip_drm_private *private = to_drm_private(helper);
 
 	if (info->fix.smem_start) {
-		pr_info_once("rockchipdrmfb: mmap smem_start=0x%08lx len=%u pgoff=%lu\n",
-			     info->fix.smem_start, info->fix.smem_len,
-			     vma->vm_pgoff);
+		pr_info("rockchipdrmfb: mmap smem_start=0x%08lx len=%u pgoff=%lu vm_start=0x%lx vm_end=0x%lx vm_pages=%lu\n",
+			info->fix.smem_start, info->fix.smem_len,
+			vma->vm_pgoff, vma->vm_start, vma->vm_end,
+			(vma->vm_end - vma->vm_start) >> PAGE_SHIFT);
 		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
 		return vm_iomap_memory(vma, info->fix.smem_start,
 				       info->fix.smem_len);
