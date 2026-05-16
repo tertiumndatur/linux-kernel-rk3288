@@ -1069,7 +1069,6 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	reg->flags &= ~KBASE_REG_FREE;
 	reg->flags |= KBASE_REG_GPU_NX;
 	reg->flags &= ~KBASE_REG_GROWABLE;
-	reg->flags |= KBASE_REG_GPU_CACHED;
 
 	if (*flags & BASE_MEM_PROT_CPU_WR)
 		reg->flags |= KBASE_REG_CPU_WR;
@@ -1081,12 +1080,12 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		reg->flags |= KBASE_REG_GPU_RD;
 
 	for (i = 0; i < pages; i++) {
-		unsigned int fb_page = page_index + i;
-
-		if (fb_page >= fb_total_pages)
-			fb_page -= fb_total_pages;
-
-		reg->gpu_alloc->pages[i] = phys + (fb_page << PAGE_SHIFT);
+		if (i < fb_frame_pages)
+			reg->gpu_alloc->pages[i] =
+				phys + ((page_index + i) << PAGE_SHIFT);
+		else
+			reg->gpu_alloc->pages[i] =
+				page_to_phys(kctx->aliasing_sink_page);
 	}
 
 	reg->gpu_alloc->nents = pages;
