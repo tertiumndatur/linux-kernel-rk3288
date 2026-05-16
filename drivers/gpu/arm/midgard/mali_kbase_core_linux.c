@@ -1330,6 +1330,9 @@ static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	u64 msg[(CALL_MAX_SIZE + 7) >> 3] = { 0xdeadbeefdeadbeefull };	/* alignment fixup */
 	u32 size = _IOC_SIZE(cmd);
 	struct kbase_context *kctx = filp->private_data;
+	union uk_header *ukh = (union uk_header *)msg;
+	static atomic_t ioctl_log_count = ATOMIC_INIT(0);
+	int dispatch_ret;
 
 	if (size > CALL_MAX_SIZE)
 		return -ENOTTY;
@@ -1339,7 +1342,13 @@ static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return -EFAULT;
 	}
 
-	if (kbase_dispatch(kctx, &msg, size) != 0) {
+	dispatch_ret = kbase_dispatch(kctx, &msg, size);
+	if (atomic_inc_return(&ioctl_log_count) <= 64)
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: ioctl cmd=0x%x id=%u size=%u dispatch_ret=%d uk_ret=%u\n",
+			 cmd, ukh->id, size, dispatch_ret, ukh->ret);
+
+	if (dispatch_ret != 0) {
 		dev_err(kctx->kbdev->dev,
 			"mali_kbase: ioctl cmd=0x%x size=%u failed\n",
 			cmd, size);
