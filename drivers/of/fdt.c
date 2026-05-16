@@ -500,7 +500,9 @@ static int __init early_init_dt_reserve_memory_arch(phys_addr_t base,
 static int __init __reserved_mem_reserve_reg(unsigned long node,
 					     const char *uname)
 {
-	int t_len = (dt_root_addr_cells + dt_root_size_cells) * sizeof(__be32);
+	int addr_cells = dt_root_addr_cells;
+	int size_cells = dt_root_size_cells;
+	int t_len = (addr_cells + size_cells) * sizeof(__be32);
 	phys_addr_t base, size;
 	int len;
 	const __be32 *prop;
@@ -512,16 +514,32 @@ static int __init __reserved_mem_reserve_reg(unsigned long node,
 		return -ENOENT;
 
 	if (len && len % t_len != 0) {
-		pr_err("Reserved memory: invalid reg property in '%s', skipping node.\n",
-		       uname);
-		return -EINVAL;
+		int fallback_t_len = 2 * sizeof(__be32);
+
+		/*
+		 * Some vendor DTBs have malformed /reserved-memory root cells while
+		 * child reg entries are still encoded as 1 address cell + 1 size cell.
+		 * Fall back to 1/1 in that case instead of aborting the whole scan.
+		 */
+		if ((addr_cells != 1 || size_cells != 1) &&
+		    (len % fallback_t_len == 0)) {
+			pr_warn("Reserved memory: invalid root cells for '%s', fallback to #address-cells/#size-cells = 1/1\n",
+				uname);
+			addr_cells = 1;
+			size_cells = 1;
+			t_len = fallback_t_len;
+		} else {
+			pr_err("Reserved memory: invalid reg property in '%s', skipping node.\n",
+			       uname);
+			return -EINVAL;
+		}
 	}
 
 	nomap = of_get_flat_dt_prop(node, "no-map", NULL) != NULL;
 
 	while (len >= t_len) {
-		base = dt_mem_next_cell(dt_root_addr_cells, &prop);
-		size = dt_mem_next_cell(dt_root_size_cells, &prop);
+		base = dt_mem_next_cell(addr_cells, &prop);
+		size = dt_mem_next_cell(size_cells, &prop);
 
 		if (size &&
 		    early_init_dt_reserve_memory_arch(base, size, nomap) == 0)
@@ -574,9 +592,7 @@ static int __init __fdt_scan_reserved_mem(unsigned long node, const char *uname,
 
 	if (!found && depth == 1 && strcmp(uname, "reserved-memory") == 0) {
 		if (__reserved_mem_check_root(node) != 0) {
-			pr_err("Reserved memory: unsupported node format, ignoring\n");
-			/* break scan */
-			return 1;
+			pr_warn("Reserved memory: unsupported node format, trying best-effort parsing\n");
 		}
 		found = 1;
 		/* scan next node */
