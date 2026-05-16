@@ -131,15 +131,38 @@ static int rockchip_fbdev_mmap(struct fb_info *info,
 {
 	struct drm_fb_helper *helper = info->par;
 	struct rockchip_drm_private *private = to_drm_private(helper);
+	struct rockchip_gem_object *rk_obj = to_rockchip_obj(private->fbdev_bo);
 
-	if (info->fix.smem_start) {
-		pr_info("rockchipdrmfb: mmap smem_start=0x%08lx len=%u pgoff=%lu vm_start=0x%lx vm_end=0x%lx\n",
-			info->fix.smem_start, info->fix.smem_len,
-			vma->vm_pgoff, vma->vm_start, vma->vm_end);
-		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+	pr_info("rockchipdrmfb: mmap smem_start=0x%08lx len=%u pgoff=%lu vm_start=0x%lx vm_end=0x%lx\n",
+		info->fix.smem_start, info->fix.smem_len,
+		vma->vm_pgoff, vma->vm_start, vma->vm_end);
+
+	if (rk_obj->pages) {
+		/*
+		 * Reserved memory object: use vm_map_pages() so the
+		 * resulting VMA is backed by real struct page entries
+		 * WITHOUT VM_IO|VM_PFNMAP.
+		 *
+		 * vm_iomap_memory() / remap_pfn_range() would set
+		 * VM_IO|VM_PFNMAP, causing Mali kbase's MEM_IMPORT
+		 * sanity-check via get_user_pages() to return 0 pages
+		 * (EFAULT on pfn VMA) → kbase_mem_from_user_buffer()
+		 * returns NULL → MALI_ERROR_FUNCTION_FAILED → Mali
+		 * cleanup closes an uninitialised (−1) fd → EBADF abort.
+		 *
+		 * vm_map_pages() inserts page-table entries for struct
+		 * page * entries that get_user_pages() can follow.
+		 */
+		vma->vm_page_prot = pgprot_writecombine(
+				vm_get_page_prot(vma->vm_flags));
+		return vm_map_pages(vma, rk_obj->pages, rk_obj->num_pages);
+	}
+
+	/* Fallback for DMA-coherent (non-reserved) framebuffer */
+	vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+	if (info->fix.smem_start)
 		return vm_iomap_memory(vma, info->fix.smem_start,
 				       info->fix.smem_len);
-	}
 
 	return rockchip_gem_mmap_buf(private->fbdev_bo, vma);
 }
