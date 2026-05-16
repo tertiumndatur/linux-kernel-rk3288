@@ -7,6 +7,11 @@
 #ifndef _ROCKCHIP_DRM_GEM_H
 #define _ROCKCHIP_DRM_GEM_H
 
+#include <linux/bitops.h>
+#include <linux/types.h>
+
+#define ROCKCHIP_GEM_FLAG_RESERVED	BIT(0)
+
 #define to_rockchip_obj(x) container_of(x, struct rockchip_gem_object, base)
 
 struct rockchip_gem_object {
@@ -44,6 +49,10 @@ int rockchip_gem_mmap_buf(struct drm_gem_object *obj,
 struct rockchip_gem_object *
 	rockchip_gem_create_object(struct drm_device *drm, unsigned int size,
 				   bool alloc_kmap);
+struct rockchip_gem_object *
+	rockchip_gem_create_reserved_object(struct drm_device *drm,
+					    phys_addr_t phys, size_t size,
+					    bool alloc_kmap);
 
 void rockchip_gem_free_object(struct drm_gem_object *obj);
 

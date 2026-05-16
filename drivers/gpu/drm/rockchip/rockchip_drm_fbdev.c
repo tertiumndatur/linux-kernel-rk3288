@@ -8,6 +8,7 @@
 #include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_probe_helper.h>
+#include <linux/of_reserved_mem.h>
 
 #include "rockchip_drm_drv.h"
 #include "rockchip_drm_gem.h"
@@ -36,6 +37,21 @@ static const struct fb_ops rockchip_drm_fbdev_ops = {
 	.fb_imageblit	= drm_fb_helper_cfb_imageblit,
 };
 
+static struct reserved_mem *rockchip_fbdev_get_reserved_mem(struct drm_device *dev)
+{
+	struct device_node *np;
+	struct reserved_mem *rmem;
+
+	np = of_parse_phandle(dev->dev->of_node, "memory-region", 0);
+	if (!np)
+		return NULL;
+
+	rmem = of_reserved_mem_lookup(np);
+	of_node_put(np);
+
+	return rmem;
+}
+
 static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 				     struct drm_fb_helper_surface_size *sizes)
 {
@@ -43,6 +59,7 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	struct drm_mode_fb_cmd2 mode_cmd = { 0 };
 	struct drm_device *dev = helper->dev;
 	struct rockchip_gem_object *rk_obj;
+	struct reserved_mem *rmem;
 	struct drm_framebuffer *fb;
 	unsigned int bytes_per_pixel;
 	unsigned long offset;
@@ -60,7 +77,19 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 
 	size = mode_cmd.pitches[0] * mode_cmd.height;
 
-	rk_obj = rockchip_gem_create_object(dev, size, true);
+	rmem = rockchip_fbdev_get_reserved_mem(dev);
+	if (rmem && rmem->size >= size) {
+		rk_obj = rockchip_gem_create_reserved_object(dev, rmem->base,
+							     rmem->size, true);
+		if (!IS_ERR(rk_obj))
+			DRM_DEV_INFO(dev->dev, "framebugger sg_size=%zu size=%zu\n",
+				     (size_t)rmem->size, size);
+	} else {
+		rk_obj = ERR_PTR(-ENOMEM);
+	}
+
+	if (IS_ERR(rk_obj))
+		rk_obj = rockchip_gem_create_object(dev, size, true);
 	if (IS_ERR(rk_obj))
 		return -ENOMEM;
 

@@ -6,6 +6,7 @@
 
 #include <linux/dma-buf.h>
 #include <linux/iommu.h>
+#include <linux/scatterlist.h>
 #include <linux/vmalloc.h>
 
 #include <drm/drm.h>
@@ -203,8 +204,31 @@ static void rockchip_gem_free_dma(struct rockchip_gem_object *rk_obj)
 		       rk_obj->dma_attrs);
 }
 
+static void rockchip_gem_free_reserved(struct rockchip_gem_object *rk_obj)
+{
+	struct drm_device *drm = rk_obj->base.dev;
+	struct rockchip_drm_private *private = drm->dev_private;
+
+	if (rk_obj->pages) {
+		if (rk_obj->kvaddr)
+			vunmap(rk_obj->kvaddr);
+		if (private->domain)
+			rockchip_gem_iommu_unmap(rk_obj);
+		if (rk_obj->sgt) {
+			sg_free_table(rk_obj->sgt);
+			kfree(rk_obj->sgt);
+		}
+		kfree(rk_obj->pages);
+	}
+}
+
 static void rockchip_gem_free_buf(struct rockchip_gem_object *rk_obj)
 {
+	if (rk_obj->flags & ROCKCHIP_GEM_FLAG_RESERVED) {
+		rockchip_gem_free_reserved(rk_obj);
+		return;
+	}
+
 	if (rk_obj->pages)
 		rockchip_gem_free_iommu(rk_obj);
 	else
@@ -342,6 +366,83 @@ rockchip_gem_create_object(struct drm_device *drm, unsigned int size,
 
 	return rk_obj;
 
+err_free_rk_obj:
+	rockchip_gem_release_object(rk_obj);
+	return ERR_PTR(ret);
+}
+
+struct rockchip_gem_object *
+rockchip_gem_create_reserved_object(struct drm_device *drm, phys_addr_t phys,
+				    size_t size, bool alloc_kmap)
+{
+	struct rockchip_drm_private *private = drm->dev_private;
+	struct rockchip_gem_object *rk_obj;
+	unsigned long num_pages;
+	int ret, i;
+
+	if (!PAGE_ALIGNED(phys) || !PAGE_ALIGNED(size))
+		return ERR_PTR(-EINVAL);
+
+	rk_obj = rockchip_gem_alloc_object(drm, size);
+	if (IS_ERR(rk_obj))
+		return rk_obj;
+
+	rk_obj->flags |= ROCKCHIP_GEM_FLAG_RESERVED;
+	rk_obj->dma_addr = phys;
+	rk_obj->size = size;
+
+	num_pages = size >> PAGE_SHIFT;
+	rk_obj->pages = kcalloc(num_pages, sizeof(*rk_obj->pages), GFP_KERNEL);
+	if (!rk_obj->pages) {
+		ret = -ENOMEM;
+		goto err_free_rk_obj;
+	}
+
+	for (i = 0; i < num_pages; i++)
+		rk_obj->pages[i] = phys_to_page(phys + (i << PAGE_SHIFT));
+	rk_obj->num_pages = num_pages;
+
+	if (!private->domain)
+		goto map_kernel;
+
+	rk_obj->sgt = kzalloc(sizeof(*rk_obj->sgt), GFP_KERNEL);
+	if (!rk_obj->sgt) {
+		ret = -ENOMEM;
+		goto err_free_pages;
+	}
+
+	ret = sg_alloc_table(rk_obj->sgt, 1, GFP_KERNEL);
+	if (ret)
+		goto err_free_sgt;
+
+	sg_set_page(rk_obj->sgt->sgl, phys_to_page(phys), size, 0);
+
+	ret = rockchip_gem_iommu_map(rk_obj);
+	if (ret)
+		goto err_free_table;
+
+map_kernel:
+	if (alloc_kmap) {
+		rk_obj->kvaddr = vmap(rk_obj->pages, rk_obj->num_pages, VM_MAP,
+				      pgprot_writecombine(PAGE_KERNEL));
+		if (!rk_obj->kvaddr) {
+			ret = -ENOMEM;
+			if (private->domain)
+				goto err_unmap;
+			goto err_free_pages;
+		}
+	}
+
+	return rk_obj;
+
+err_unmap:
+	rockchip_gem_iommu_unmap(rk_obj);
+err_free_table:
+	sg_free_table(rk_obj->sgt);
+err_free_sgt:
+	kfree(rk_obj->sgt);
+err_free_pages:
+	kfree(rk_obj->pages);
 err_free_rk_obj:
 	rockchip_gem_release_object(rk_obj);
 	return ERR_PTR(ret);
