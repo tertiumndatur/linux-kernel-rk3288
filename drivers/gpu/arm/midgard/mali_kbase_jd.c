@@ -434,7 +434,7 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 				 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 				 (unsigned long long)reg->start_pfn,
 				 (unsigned long long)alloc->pages[0],
-				 alloc->nr_pages, exclusive);
+				 alloc->nents, exclusive);
 	}
 	/* successfully parsed the extres array */
 	/* drop the vm lock before we call into kds */
