@@ -583,7 +583,9 @@ static int __init __fdt_scan_reserved_mem(unsigned long node, const char *uname,
 
 	if (!found && depth == 1 && strcmp(uname, "reserved-memory") == 0) {
 		if (__reserved_mem_check_root(node) != 0) {
-			pr_warn("Reserved memory: unsupported node format, trying best-effort parsing\n");
+			pr_err("Reserved memory: unsupported node format, ignoring\n");
+			/* break scan */
+			//return 1;
 		}
 		found = 1;
 		/* scan next node */
@@ -1390,3 +1392,4 @@ late_initcall(of_fdt_raw_init);
 #endif
 
 #endif /* CONFIG_OF_EARLY_FLATTREE */
+
