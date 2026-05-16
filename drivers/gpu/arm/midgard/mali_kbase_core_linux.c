@@ -1213,6 +1213,14 @@ static int kbase_open(struct inode *inode, struct file *filp)
 	filp->private_data = kctx;
 	kctx->filp = filp;
 
+	/*
+	 * Mali GPU virtual addresses used as mmap pgoff can exceed ULONG_MAX>>PAGE_SHIFT
+	 * on 32-bit ARM kernels. Set FMODE_UNSIGNED_OFFSET so that file_mmap_size_max()
+	 * returns 0 (unlimited), bypassing the pgoff overflow check in do_mmap().
+	 * Without this, mmap() returns EOVERFLOW for GPU VAs > ~0xFFFFF000 on 32-bit.
+	 */
+	filp->f_mode |= FMODE_UNSIGNED_OFFSET;
+
 	if (kbdev->infinite_cache_active_default)
 		kbase_ctx_flag_set(kctx, KCTX_INFINITE_CACHE);
 
