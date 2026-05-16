@@ -1032,14 +1032,11 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		u64 *flags)
 {
 	struct kbase_va_region *reg;
-	u64 pages = *va_pages;
+	u64 pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
 	u64 i;
 
 	if (!PAGE_ALIGNED(phys))
 		return NULL;
-
-	if (!pages)
-		pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
 
 	reg = kbase_alloc_free_region(kctx, 0, pages, KBASE_REG_ZONE_CUSTOM_VA);
 	if (!reg)
