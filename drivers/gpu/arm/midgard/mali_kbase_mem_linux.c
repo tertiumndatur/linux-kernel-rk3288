@@ -30,7 +30,6 @@
 #include <linux/fs.h>
 #include <linux/version.h>
 #include <linux/dma-mapping.h>
-#include <linux/sizes.h>
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)) && \
 	(LINUX_VERSION_CODE < KERNEL_VERSION(4, 8, 0))
 #include <linux/dma-attrs.h>
@@ -1040,7 +1039,7 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		return NULL;
 
 	if (!pages)
-		pages = SZ_12M >> PAGE_SHIFT;
+		pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
 
 	reg = kbase_alloc_free_region(kctx, 0, pages, KBASE_REG_ZONE_CUSTOM_VA);
 	if (!reg)
