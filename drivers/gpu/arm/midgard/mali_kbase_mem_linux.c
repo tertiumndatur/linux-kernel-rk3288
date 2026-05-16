@@ -1031,30 +1031,12 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		struct kbase_context *kctx, phys_addr_t phys, u64 *va_pages,
 		u64 *flags)
 {
-	static DEFINE_MUTEX(phys_fb_import_lock);
-	static int last_kctx_id = -1;
-	static unsigned int import_index;
-	const unsigned int fb_frame_pages = (800 * 1280 * 4) >> PAGE_SHIFT;
-	const unsigned int fb_frame_count = 3;
-	const unsigned int fb_total_pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
 	struct kbase_va_region *reg;
-	unsigned int index;
-	unsigned int page_index;
-	u64 pages = fb_total_pages;
+	u64 pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
 	unsigned int i;
 
 	if (!PAGE_ALIGNED(phys))
 		return NULL;
-
-	mutex_lock(&phys_fb_import_lock);
-	if (last_kctx_id != kctx->id) {
-		last_kctx_id = kctx->id;
-		import_index = 0;
-	}
-	index = import_index++ % fb_frame_count;
-	mutex_unlock(&phys_fb_import_lock);
-
-	page_index = index * fb_frame_pages;
 
 	reg = kbase_alloc_free_region(kctx, 0, pages, KBASE_REG_ZONE_CUSTOM_VA);
 	if (!reg)
@@ -1079,14 +1061,8 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	if (*flags & BASE_MEM_PROT_GPU_RD)
 		reg->flags |= KBASE_REG_GPU_RD;
 
-	for (i = 0; i < pages; i++) {
-		if (i < fb_frame_pages)
-			reg->gpu_alloc->pages[i] =
-				phys + ((page_index + i) << PAGE_SHIFT);
-		else
-			reg->gpu_alloc->pages[i] =
-				page_to_phys(kctx->aliasing_sink_page);
-	}
+	for (i = 0; i < pages; i++)
+		reg->gpu_alloc->pages[i] = phys + (i << PAGE_SHIFT);
 
 	reg->gpu_alloc->nents = pages;
 	reg->extent = 0;
@@ -1094,9 +1070,8 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	*flags |= KBASE_MEM_IMPORT_HAVE_PAGES;
 
 	dev_info(kctx->kbdev->dev,
-		 "mali_kbase: imported physical fb index=%u phys=0x%llx pages=%llu flags=0x%llx\n",
-		 index,
-		 (unsigned long long)(phys + (page_index << PAGE_SHIFT)),
+		 "mali_kbase: imported physical fb phys=0x%llx pages=%llu flags=0x%llx\n",
+		 (unsigned long long)phys,
 		 (unsigned long long)pages,
 		 (unsigned long long)*flags);
 
