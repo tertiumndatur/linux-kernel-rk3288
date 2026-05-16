@@ -63,6 +63,7 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	struct drm_framebuffer *fb;
 	unsigned int bytes_per_pixel;
 	unsigned long offset;
+	phys_addr_t fb_phys = 0;
 	struct fb_info *fbi;
 	size_t size;
 	int ret;
@@ -81,9 +82,11 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	if (rmem && rmem->size >= size) {
 		rk_obj = rockchip_gem_create_reserved_object(dev, rmem->base,
 							     rmem->size, true);
-		if (!IS_ERR(rk_obj))
+		if (!IS_ERR(rk_obj)) {
+			fb_phys = rmem->base;
 			DRM_DEV_INFO(dev->dev, "framebugger sg_size=%zu size=%zu\n",
 				     (size_t)rmem->size, size);
+		}
 	} else {
 		rk_obj = ERR_PTR(-ENOMEM);
 	}
@@ -119,9 +122,10 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	offset = fbi->var.xoffset * bytes_per_pixel;
 	offset += fbi->var.yoffset * fb->pitches[0];
 
-	dev->mode_config.fb_base = 0;
+	dev->mode_config.fb_base = fb_phys;
 	fbi->screen_base = rk_obj->kvaddr + offset;
 	fbi->screen_size = rk_obj->base.size;
+	fbi->fix.smem_start = fb_phys;
 	fbi->fix.smem_len = rk_obj->base.size;
 
 	DRM_DEBUG_KMS("FB [%dx%d]-%d kvaddr=%p offset=%ld size=%zu\n",
@@ -168,6 +172,9 @@ int rockchip_drm_fbdev_init(struct drm_device *dev)
 			      ret);
 		goto err_drm_fb_helper_fini;
 	}
+
+	if (helper->fbdev && helper->fbdev->fix.smem_start)
+		helper->fbdev->flags &= ~FBINFO_HIDE_SMEM_START;
 
 	return 0;
 
