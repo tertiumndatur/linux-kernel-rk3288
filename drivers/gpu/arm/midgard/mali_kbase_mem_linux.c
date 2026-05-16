@@ -1031,12 +1031,28 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		struct kbase_context *kctx, phys_addr_t phys, u64 *va_pages,
 		u64 *flags)
 {
+	static DEFINE_MUTEX(phys_fb_import_lock);
+	static struct kbase_context *last_kctx;
+	static unsigned int import_index;
+	const u64 fb_frame_pages = (800 * 1280 * 4) >> PAGE_SHIFT;
+	const u64 fb_frame_count = 3;
 	struct kbase_va_region *reg;
-	u64 pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
+	u64 index;
+	u64 pages = fb_frame_pages;
 	u64 i;
 
 	if (!PAGE_ALIGNED(phys))
 		return NULL;
+
+	mutex_lock(&phys_fb_import_lock);
+	if (last_kctx != kctx) {
+		last_kctx = kctx;
+		import_index = 0;
+	}
+	index = import_index++ % fb_frame_count;
+	mutex_unlock(&phys_fb_import_lock);
+
+	phys += index * fb_frame_pages * PAGE_SIZE;
 
 	reg = kbase_alloc_free_region(kctx, 0, pages, KBASE_REG_ZONE_CUSTOM_VA);
 	if (!reg)
@@ -1070,8 +1086,9 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	*flags |= KBASE_MEM_IMPORT_HAVE_PAGES;
 
 	dev_info(kctx->kbdev->dev,
-		 "mali_kbase: imported physical fb phys=0x%llx pages=%llu flags=0x%llx\n",
-		 (unsigned long long)phys, (unsigned long long)pages,
+		 "mali_kbase: imported physical fb index=%llu phys=0x%llx pages=%llu flags=0x%llx\n",
+		 (unsigned long long)index, (unsigned long long)phys,
+		 (unsigned long long)pages,
 		 (unsigned long long)*flags);
 
 	return reg;
