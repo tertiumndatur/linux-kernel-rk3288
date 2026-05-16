@@ -376,14 +376,17 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 		struct base_external_resource *res;
 		struct kbase_va_region *reg;
 		struct kbase_mem_phy_alloc *alloc;
+		u64 ext_resource;
+		u64 ext_addr;
 		bool exclusive;
 
 		res = &input_extres[res_no];
-		exclusive = (res->ext_resource & BASE_EXT_RES_ACCESS_EXCLUSIVE)
+		ext_resource = res->ext_resource;
+		ext_addr = ext_resource & ~BASE_EXT_RES_ACCESS_EXCLUSIVE;
+		exclusive = (ext_resource & BASE_EXT_RES_ACCESS_EXCLUSIVE)
 				? true : false;
 		reg = kbase_region_tracker_find_region_enclosing_address(
-				katom->kctx,
-				res->ext_resource & ~BASE_EXT_RES_ACCESS_EXCLUSIVE);
+				katom->kctx, ext_addr);
 		/* did we find a matching region object? */
 		if (NULL == reg || (reg->flags & KBASE_REG_FREE)) {
 			/* roll back */
@@ -428,9 +431,12 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 		katom->extres[res_no].alloc = alloc;
 		if (alloc->type == KBASE_MEM_TYPE_RAW)
 			dev_info(katom->kctx->kbdev->dev,
-				 "mali_kbase: RAW extres atom=%p res=%u user=0x%llx reg_gpu=0x%llx start_pfn=0x%llx first_phys=0x%llx nr_pages=%zu exclusive=%d\n",
+				 "mali_kbase: RAW extres atom=%p res=%u user=0x%llx addr=0x%llx offset=0x%llx reg_gpu=0x%llx start_pfn=0x%llx first_phys=0x%llx nr_pages=%zu exclusive=%d\n",
 				 katom, res_no,
-				 (unsigned long long)res->ext_resource,
+				 (unsigned long long)ext_resource,
+				 (unsigned long long)ext_addr,
+				 (unsigned long long)(ext_addr -
+					 (reg->start_pfn << PAGE_SHIFT)),
 				 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 				 (unsigned long long)reg->start_pfn,
 				 (unsigned long long)alloc->pages[0],
