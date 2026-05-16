@@ -20,6 +20,70 @@
 #define to_drm_private(x) \
 		container_of(x, struct rockchip_drm_private, fbdev_helper)
 
+static int rockchip_fbdev_open(struct fb_info *info, int user)
+{
+	pr_info("rockchipdrmfb: open user=%d smem_start=0x%08lx smem_len=%u line_length=%u virt=%ux%u flags=0x%x\n",
+		user, info->fix.smem_start, info->fix.smem_len,
+		info->fix.line_length, info->var.xres_virtual,
+		info->var.yres_virtual, info->flags);
+
+	return 0;
+}
+
+static int rockchip_fbdev_release(struct fb_info *info, int user)
+{
+	pr_info("rockchipdrmfb: release user=%d\n", user);
+
+	return 0;
+}
+
+static int rockchip_fbdev_check_var(struct fb_var_screeninfo *var,
+				    struct fb_info *info)
+{
+	int ret;
+
+	ret = drm_fb_helper_check_var(var, info);
+	pr_info("rockchipdrmfb: check_var %ux%u virt=%ux%u offs=%u,%u bpp=%u ret=%d\n",
+		var->xres, var->yres, var->xres_virtual, var->yres_virtual,
+		var->xoffset, var->yoffset, var->bits_per_pixel, ret);
+
+	return ret;
+}
+
+static int rockchip_fbdev_set_par(struct fb_info *info)
+{
+	int ret;
+
+	ret = drm_fb_helper_set_par(info);
+	pr_info("rockchipdrmfb: set_par ret=%d\n", ret);
+
+	return ret;
+}
+
+static int rockchip_fbdev_pan_display(struct fb_var_screeninfo *var,
+				      struct fb_info *info)
+{
+	int ret;
+
+	ret = drm_fb_helper_pan_display(var, info);
+	pr_info("rockchipdrmfb: pan_display offs=%u,%u virt=%ux%u ret=%d\n",
+		var->xoffset, var->yoffset, var->xres_virtual,
+		var->yres_virtual, ret);
+
+	return ret;
+}
+
+static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
+				unsigned long arg)
+{
+	int ret;
+
+	ret = drm_fb_helper_ioctl(info, cmd, arg);
+	pr_info("rockchipdrmfb: driver ioctl cmd=0x%x ret=%d\n", cmd, ret);
+
+	return ret;
+}
+
 static int rockchip_fbdev_mmap(struct fb_info *info,
 			       struct vm_area_struct *vma)
 {
@@ -40,7 +104,16 @@ static int rockchip_fbdev_mmap(struct fb_info *info,
 
 static const struct fb_ops rockchip_drm_fbdev_ops = {
 	.owner		= THIS_MODULE,
-	DRM_FB_HELPER_DEFAULT_OPS,
+	.fb_open	= rockchip_fbdev_open,
+	.fb_release	= rockchip_fbdev_release,
+	.fb_check_var	= rockchip_fbdev_check_var,
+	.fb_set_par	= rockchip_fbdev_set_par,
+	.fb_setcmap	= drm_fb_helper_setcmap,
+	.fb_blank	= drm_fb_helper_blank,
+	.fb_pan_display	= rockchip_fbdev_pan_display,
+	.fb_debug_enter = drm_fb_helper_debug_enter,
+	.fb_debug_leave = drm_fb_helper_debug_leave,
+	.fb_ioctl	= rockchip_fbdev_ioctl,
 	.fb_mmap	= rockchip_fbdev_mmap,
 	.fb_fillrect	= drm_fb_helper_cfb_fillrect,
 	.fb_copyarea	= drm_fb_helper_cfb_copyarea,

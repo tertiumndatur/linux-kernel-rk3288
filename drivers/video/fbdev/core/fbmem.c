@@ -37,6 +37,7 @@
 #include <linux/fbcon.h>
 #include <linux/mem_encrypt.h>
 #include <linux/pci.h>
+#include <linux/string.h>
 
 #include <asm/fb.h>
 
@@ -1097,6 +1098,26 @@ fb_blank(struct fb_info *info, int blank)
 }
 EXPORT_SYMBOL(fb_blank);
 
+static const char *fb_ioctl_name(unsigned int cmd)
+{
+	switch (cmd) {
+	case FBIOGET_VSCREENINFO:
+		return "FBIOGET_VSCREENINFO";
+	case FBIOPUT_VSCREENINFO:
+		return "FBIOPUT_VSCREENINFO";
+	case FBIOGET_FSCREENINFO:
+		return "FBIOGET_FSCREENINFO";
+	case FBIOPAN_DISPLAY:
+		return "FBIOPAN_DISPLAY";
+	case FBIOBLANK:
+		return "FBIOBLANK";
+	case FBIO_WAITFORVSYNC:
+		return "FBIO_WAITFORVSYNC";
+	default:
+		return "UNKNOWN";
+	}
+}
+
 static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 			unsigned long arg)
 {
@@ -1191,6 +1212,17 @@ static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 			ret = -ENOTTY;
 		unlock_fb_info(info);
 	}
+
+	if (!strncmp(info->fix.id, "rockchipdrmfb", sizeof(info->fix.id)))
+		pr_info("rockchipdrmfb: fbmem ioctl cmd=0x%x(%s) ret=%ld var=%ux%u virt=%ux%u offs=%u,%u bpp=%u smem=0x%lx/%u line=%u flags=0x%x\n",
+			cmd, fb_ioctl_name(cmd), ret,
+			info->var.xres, info->var.yres,
+			info->var.xres_virtual, info->var.yres_virtual,
+			info->var.xoffset, info->var.yoffset,
+			info->var.bits_per_pixel, info->fix.smem_start,
+			info->fix.smem_len, info->fix.line_length,
+			info->flags);
+
 	return ret;
 }
 
