@@ -10,6 +10,7 @@
 #include <drm/drm_probe_helper.h>
 #include <linux/mm.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/uaccess.h>
 
 #include "rockchip_drm_drv.h"
 #include "rockchip_drm_gem.h"
@@ -19,6 +20,8 @@
 #define PREFERRED_BPP		32
 #define to_drm_private(x) \
 		container_of(x, struct rockchip_drm_private, fbdev_helper)
+
+#define ROCKCHIP_FBIOGET_PHYS	_IOR('F', 0x21, __u64)
 
 static int rockchip_fbdev_open(struct fb_info *info, int user)
 {
@@ -101,7 +104,19 @@ static int rockchip_fbdev_pan_display(struct fb_var_screeninfo *var,
 static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 				unsigned long arg)
 {
+	__u64 phys;
 	int ret;
+
+	if (cmd == ROCKCHIP_FBIOGET_PHYS) {
+		phys = (__u64)info->fix.smem_start;
+		pr_info("rockchipdrmfb: FBIOGET_PHYS smem_start=0x%llx\n",
+			phys);
+
+		if (copy_to_user((__u64 __user *)arg, &phys, sizeof(phys)))
+			return -EFAULT;
+
+		return 0;
+	}
 
 	ret = drm_fb_helper_ioctl(info, cmd, arg);
 	pr_info("rockchipdrmfb: driver ioctl cmd=0x%x ret=%d\n", cmd, ret);
