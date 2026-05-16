@@ -8,6 +8,7 @@
 #include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_probe_helper.h>
+#include <linux/mm.h>
 #include <linux/of_reserved_mem.h>
 
 #include "rockchip_drm_drv.h"
@@ -24,6 +25,15 @@ static int rockchip_fbdev_mmap(struct fb_info *info,
 {
 	struct drm_fb_helper *helper = info->par;
 	struct rockchip_drm_private *private = to_drm_private(helper);
+
+	if (info->fix.smem_start) {
+		pr_info_once("rockchipdrmfb: mmap smem_start=0x%08lx len=%u pgoff=%lu\n",
+			     info->fix.smem_start, info->fix.smem_len,
+			     vma->vm_pgoff);
+		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+		return vm_iomap_memory(vma, info->fix.smem_start,
+				       info->fix.smem_len);
+	}
 
 	return rockchip_gem_mmap_buf(private->fbdev_bo, vma);
 }
