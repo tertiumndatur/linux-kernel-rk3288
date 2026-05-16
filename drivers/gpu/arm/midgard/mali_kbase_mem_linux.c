@@ -1032,7 +1032,7 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		u64 *flags)
 {
 	static DEFINE_MUTEX(phys_fb_import_lock);
-	static struct kbase_context *last_kctx;
+	static int last_kctx_id = -1;
 	static unsigned int import_index;
 	const unsigned int fb_frame_pages = (800 * 1280 * 4) >> PAGE_SHIFT;
 	const unsigned int fb_frame_count = 3;
@@ -1045,8 +1045,8 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		return NULL;
 
 	mutex_lock(&phys_fb_import_lock);
-	if (last_kctx != kctx) {
-		last_kctx = kctx;
+	if (last_kctx_id != kctx->id) {
+		last_kctx_id = kctx->id;
 		import_index = 0;
 	}
 	index = import_index++ % fb_frame_count;
