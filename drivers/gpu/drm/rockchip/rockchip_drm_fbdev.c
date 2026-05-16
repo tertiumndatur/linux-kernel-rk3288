@@ -10,7 +10,6 @@
 #include <drm/drm_probe_helper.h>
 #include <linux/mm.h>
 #include <linux/of_reserved_mem.h>
-#include <uapi/linux/fb.h>
 
 #include "rockchip_drm_drv.h"
 #include "rockchip_drm_gem.h"
@@ -99,26 +98,10 @@ static int rockchip_fbdev_pan_display(struct fb_var_screeninfo *var,
 	return ret;
 }
 
-/* _IOR('F', 0x21, u64): Mali custom ioctl to query physical address of
- * the framebuffer. Mali r14p0 fbdev backend uses this to confirm that
- * smem_start is accessible and to retrieve the GPU-visible physical address.
- * Value: _IOR('F', 0x21, __u64) = 0x80084621
- */
-#define ROCKCHIP_FBIOGET_PHYS	_IOR('F', 0x21, __u64)
-
 static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 				unsigned long arg)
 {
 	int ret;
-
-	if (cmd == ROCKCHIP_FBIOGET_PHYS) {
-		__u64 phys = (__u64)info->fix.smem_start;
-
-		pr_info("rockchipdrmfb: FBIOGET_PHYS smem_start=0x%llx\n", phys);
-		if (copy_to_user((__u64 __user *)arg, &phys, sizeof(phys)))
-			return -EFAULT;
-		return 0;
-	}
 
 	ret = drm_fb_helper_ioctl(info, cmd, arg);
 	pr_info("rockchipdrmfb: driver ioctl cmd=0x%x ret=%d\n", cmd, ret);
@@ -131,38 +114,15 @@ static int rockchip_fbdev_mmap(struct fb_info *info,
 {
 	struct drm_fb_helper *helper = info->par;
 	struct rockchip_drm_private *private = to_drm_private(helper);
-	struct rockchip_gem_object *rk_obj = to_rockchip_obj(private->fbdev_bo);
 
-	pr_info("rockchipdrmfb: mmap smem_start=0x%08lx len=%u pgoff=%lu vm_start=0x%lx vm_end=0x%lx\n",
-		info->fix.smem_start, info->fix.smem_len,
-		vma->vm_pgoff, vma->vm_start, vma->vm_end);
-
-	if (rk_obj->pages) {
-		/*
-		 * Reserved memory object: use vm_map_pages() so the
-		 * resulting VMA is backed by real struct page entries
-		 * WITHOUT VM_IO|VM_PFNMAP.
-		 *
-		 * vm_iomap_memory() / remap_pfn_range() would set
-		 * VM_IO|VM_PFNMAP, causing Mali kbase's MEM_IMPORT
-		 * sanity-check via get_user_pages() to return 0 pages
-		 * (EFAULT on pfn VMA) → kbase_mem_from_user_buffer()
-		 * returns NULL → MALI_ERROR_FUNCTION_FAILED → Mali
-		 * cleanup closes an uninitialised (−1) fd → EBADF abort.
-		 *
-		 * vm_map_pages() inserts page-table entries for struct
-		 * page * entries that get_user_pages() can follow.
-		 */
-		vma->vm_page_prot = pgprot_writecombine(
-				vm_get_page_prot(vma->vm_flags));
-		return vm_map_pages(vma, rk_obj->pages, rk_obj->num_pages);
-	}
-
-	/* Fallback for DMA-coherent (non-reserved) framebuffer */
-	vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
-	if (info->fix.smem_start)
+	if (info->fix.smem_start) {
+		pr_info_once("rockchipdrmfb: mmap smem_start=0x%08lx len=%u pgoff=%lu\n",
+			     info->fix.smem_start, info->fix.smem_len,
+			     vma->vm_pgoff);
+		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
 		return vm_iomap_memory(vma, info->fix.smem_start,
 				       info->fix.smem_len);
+	}
 
 	return rockchip_gem_mmap_buf(private->fbdev_bo, vma);
 }
@@ -275,19 +235,6 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	fbi->screen_size = rk_obj->base.size;
 	fbi->fix.smem_start = fb_phys;
 	fbi->fix.smem_len = rk_obj->base.size;
-
-	/* Clear the entire framebuffer (including all virtual buffer pages)
-	 * to avoid showing uninitialized reserved memory as colored stripes.
-	 */
-	if (rk_obj->kvaddr) {
-		memset(rk_obj->kvaddr, 0, rk_obj->base.size);
-		DRM_DEV_INFO(dev->dev,
-			     "fbdev memset kvaddr=%p size=%zu (framebuffer cleared)\n",
-			     rk_obj->kvaddr, rk_obj->base.size);
-	} else {
-		DRM_DEV_INFO(dev->dev,
-			     "fbdev kvaddr is NULL: framebuffer NOT cleared, stripes may appear\n");
-	}
 
 	DRM_DEV_INFO(dev->dev,
 		     "fbdev smem_start=0x%08lx smem_len=%u line_length=%u yres_virtual=%u flags=0x%x\n",

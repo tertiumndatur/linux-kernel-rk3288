@@ -400,38 +400,6 @@ static int kbase_dispatch(struct kbase_context *kctx, void * const args, u32 arg
 #endif
 				phandle = mem_import->phandle.value;
 
-			/* Log import details BEFORE dispatch (type is reset to
-			 * INVALID on failure so we must capture it here).
-			 */
-			dev_info(kbdev->dev,
-				 "mali_kbase: MEM_IMPORT_IN type=%u(%s) phandle=0x%08x flags=0x%llx\n",
-				 mem_import->type,
-				 mem_import->type == 1 ? "UMP" :
-				 mem_import->type == 2 ? "UMM" :
-				 mem_import->type == 3 ? "USER_BUF" : "INVALID",
-				 mem_import->phandle.compat_value,
-				 (unsigned long long)mem_import->flags);
-			if (mem_import->type == 2 /* UMM */ && phandle) {
-				/* phandle points to an int fd in userspace */
-				int umm_fd = -9999;
-
-				if (!get_user(umm_fd, (int __user *)phandle))
-					dev_info(kbdev->dev,
-						 "mali_kbase: MEM_IMPORT UMM dma_buf_fd=%d\n",
-						 umm_fd);
-			}
-			if (mem_import->type == 3 /* USER_BUF */ && phandle) {
-				/* phandle → {ptr u32, length u64} */
-				u32 ubuf_addr = 0;
-				u64 ubuf_len = 0;
-
-				get_user(ubuf_addr, (u32 __user *)phandle);
-				get_user(ubuf_len, (u64 __user *)((u8 __user *)phandle + 8));
-				dev_info(kbdev->dev,
-					 "mali_kbase: MEM_IMPORT USER_BUF addr=0x%08x len=%llu\n",
-					 ubuf_addr, (unsigned long long)ubuf_len);
-			}
-
 			if (mem_import->type == BASE_MEM_IMPORT_TYPE_INVALID) {
 				ukh->ret = MALI_ERROR_FUNCTION_FAILED;
 				break;
@@ -1445,7 +1413,7 @@ static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	}
 
 	dispatch_ret = kbase_dispatch(kctx, &msg, size);
-	log_this_ioctl = atomic_inc_return(&ioctl_log_count) <= 200;
+	log_this_ioctl = atomic_inc_return(&ioctl_log_count) <= 64;
 	if (log_this_ioctl)
 		dev_info(kctx->kbdev->dev,
 			 "mali_kbase: ioctl cmd=0x%x type=0x%x nr=%u(%s) id=%u size=%u dispatch_ret=%d uk_ret=%u\n",
