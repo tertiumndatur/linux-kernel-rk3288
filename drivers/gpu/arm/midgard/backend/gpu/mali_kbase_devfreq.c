@@ -252,11 +252,15 @@ int kbase_devfreq_init(struct kbase_device *kbdev)
 				kbdev->devfreq,
 				&power_model_simple_ops);
 		if (IS_ERR_OR_NULL(kbdev->devfreq_cooling)) {
-			err = PTR_ERR(kbdev->devfreq_cooling);
-			dev_err(kbdev->dev,
-				"Failed to register cooling device (%d)\n",
+			err = kbdev->devfreq_cooling ?
+				PTR_ERR(kbdev->devfreq_cooling) : -ENODEV;
+			kbdev->devfreq_cooling = NULL;
+			dev_warn(kbdev->dev,
+				"Failed to register cooling device (%d), continuing without GPU cooling device\n",
 				err);
-			goto cooling_failed;
+		} else {
+			dev_info(kbdev->dev,
+				 "Registered Mali simple power model cooling device\n");
 		}
 	} else {
 		err = 0;

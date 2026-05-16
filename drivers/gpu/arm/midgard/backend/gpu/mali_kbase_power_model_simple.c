@@ -28,11 +28,24 @@
  */
 
 #define FALLBACK_STATIC_TEMPERATURE 55000
+#define RK3288_STATIC_COEFFICIENT 0x00064578
+#define RK3288_DYNAMIC_COEFFICIENT 0x000002dd
 
 static u32 dynamic_coefficient;
 static u32 static_coefficient;
 static s32 ts[4];
 static struct thermal_zone_device *gpu_tz;
+
+static void kbase_power_model_simple_use_rk3288_fallback(void)
+{
+	static_coefficient = RK3288_STATIC_COEFFICIENT;
+	dynamic_coefficient = RK3288_DYNAMIC_COEFFICIENT;
+	ts[0] = 0x00007d00;
+	ts[1] = 0x0000125c;
+	ts[2] = (s32)0xffffffb0;
+	ts[3] = 0x00000002;
+	gpu_tz = NULL;
+}
 
 static unsigned long model_static_power(unsigned long voltage)
 {
@@ -112,24 +125,29 @@ struct devfreq_cooling_power power_model_simple_ops = {
 int kbase_power_model_simple_init(struct kbase_device *kbdev)
 {
 	struct device_node *power_model_node;
-	const char *tz_name;
+	const char *tz_name = "gpu-thermal";
 
 	power_model_node = of_get_child_by_name(kbdev->dev->of_node,
 			"power_model");
 	if (!power_model_node) {
-		dev_err(kbdev->dev, "could not find power_model node\n");
-		return -ENODEV;
+		kbase_power_model_simple_use_rk3288_fallback();
+		dev_info(kbdev->dev,
+			 "Using fallback power model mali-simple-power-model\n");
+		return 0;
 	}
 	if (!of_device_is_compatible(power_model_node,
 			"arm,mali-simple-power-model")) {
-		dev_err(kbdev->dev, "power_model incompatible with simple power model\n");
-		return -ENODEV;
+		of_node_put(power_model_node);
+		kbase_power_model_simple_use_rk3288_fallback();
+		dev_info(kbdev->dev,
+			 "Using fallback power model mali-simple-power-model\n");
+		return 0;
 	}
 
 	if (of_property_read_string(power_model_node, "thermal-zone",
 			&tz_name)) {
-		dev_err(kbdev->dev, "ts in power_model not available\n");
-		return -EINVAL;
+		dev_warn(kbdev->dev,
+			 "thermal-zone in power_model not available, using gpu-thermal fallback\n");
 	}
 
 	gpu_tz = thermal_zone_get_zone_by_name(tz_name);
@@ -141,21 +159,33 @@ int kbase_power_model_simple_init(struct kbase_device *kbdev)
 
 	if (of_property_read_u32(power_model_node, "static-coefficient",
 			&static_coefficient)) {
-		dev_err(kbdev->dev, "static-coefficient in power_model not available\n");
-		return -EINVAL;
+		of_node_put(power_model_node);
+		kbase_power_model_simple_use_rk3288_fallback();
+		dev_info(kbdev->dev,
+			 "Using fallback power model mali-simple-power-model\n");
+		return 0;
 	}
 
 	if (of_property_read_u32(power_model_node, "dynamic-coefficient",
 			&dynamic_coefficient)) {
-		dev_err(kbdev->dev, "dynamic-coefficient in power_model not available\n");
-		return -EINVAL;
+		of_node_put(power_model_node);
+		kbase_power_model_simple_use_rk3288_fallback();
+		dev_info(kbdev->dev,
+			 "Using fallback power model mali-simple-power-model\n");
+		return 0;
 	}
 
 	if (of_property_read_u32_array(power_model_node, "ts", (u32 *)ts, 4)) {
-		dev_err(kbdev->dev, "ts in power_model not available\n");
-		return -EINVAL;
+		of_node_put(power_model_node);
+		kbase_power_model_simple_use_rk3288_fallback();
+		dev_info(kbdev->dev,
+			 "Using fallback power model mali-simple-power-model\n");
+		return 0;
 	}
+
+	of_node_put(power_model_node);
+	dev_info(kbdev->dev,
+		 "Using configured power model mali-simple-power-model, and fallback mali-simple-power-model\n");
 
 	return 0;
 }
-

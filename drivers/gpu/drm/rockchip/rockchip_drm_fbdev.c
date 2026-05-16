@@ -128,6 +128,12 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	fbi->fix.smem_start = fb_phys;
 	fbi->fix.smem_len = rk_obj->base.size;
 
+	DRM_DEV_INFO(dev->dev,
+		     "fbdev smem_start=0x%08lx smem_len=%u line_length=%u yres_virtual=%u flags=0x%x\n",
+		     fbi->fix.smem_start, fbi->fix.smem_len,
+		     fbi->fix.line_length, fbi->var.yres_virtual,
+		     fbi->flags);
+
 	DRM_DEBUG_KMS("FB [%dx%d]-%d kvaddr=%p offset=%ld size=%zu\n",
 		      fb->width, fb->height, fb->format->depth,
 		      rk_obj->kvaddr,
@@ -175,6 +181,10 @@ int rockchip_drm_fbdev_init(struct drm_device *dev)
 
 	if (helper->fbdev && helper->fbdev->fix.smem_start)
 		helper->fbdev->flags &= ~FBINFO_HIDE_SMEM_START;
+
+	if (helper->fbdev)
+		DRM_DEV_INFO(dev->dev, "fbdev registered flags=0x%x\n",
+			     helper->fbdev->flags);
 
 	return 0;
 
