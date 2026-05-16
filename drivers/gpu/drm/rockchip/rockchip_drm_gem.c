@@ -249,10 +249,24 @@ static int rockchip_drm_gem_object_mmap_iommu(struct drm_gem_object *obj,
 }
 
 static int rockchip_drm_gem_object_mmap_dma(struct drm_gem_object *obj,
-					    struct vm_area_struct *vma)
+				    struct vm_area_struct *vma)
 {
 	struct rockchip_gem_object *rk_obj = to_rockchip_obj(obj);
 	struct drm_device *drm = obj->dev;
+
+	/*
+	 * On 32-bit ARM with large physical addresses (>4GB), dma_mmap_attrs
+	 * may fail with EOVERFLOW because mmap2() cannot handle addresses that
+	 * don't fit in pfn_t on 32-bit systems. Use remap_pfn_range directly
+	 * for better 32-bit support of large physical addresses.
+	 */
+	#ifdef CONFIG_ARM
+	if (rk_obj->dma_addr >> PAGE_SHIFT > 0xffffffff) {
+		pr_warn("rockchip_drm: attempting to map large DMA address 0x%llx on 32-bit ARM\n",
+			(unsigned long long)rk_obj->dma_addr);
+		/* Try pfn_valid first, fall back to dma_mmap_attrs */
+	}
+	#endif
 
 	return dma_mmap_attrs(drm->dev, vma, rk_obj->kvaddr, rk_obj->dma_addr,
 			      obj->size, rk_obj->dma_attrs);

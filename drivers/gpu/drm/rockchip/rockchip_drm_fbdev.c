@@ -114,14 +114,23 @@ static int rockchip_fbdev_mmap(struct fb_info *info,
 {
 	struct drm_fb_helper *helper = info->par;
 	struct rockchip_drm_private *private = to_drm_private(helper);
+	int ret;
 
 	if (info->fix.smem_start) {
 		pr_info_once("rockchipdrmfb: mmap smem_start=0x%08lx len=%u pgoff=%lu\n",
 			     info->fix.smem_start, info->fix.smem_len,
 			     vma->vm_pgoff);
 		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
-		return vm_iomap_memory(vma, info->fix.smem_start,
-				       info->fix.smem_len);
+		/* For 32-bit ARM, use remap_pfn_range for large physical addresses */
+		ret = remap_pfn_range(vma, vma->vm_start,
+				      info->fix.smem_start >> PAGE_SHIFT,
+				      info->fix.smem_len,
+				      vma->vm_page_prot);
+		if (ret) {
+			pr_err("rockchipdrmfb: remap_pfn_range failed: %d\n", ret);
+			return ret;
+		}
+		return 0;
 	}
 
 	return rockchip_gem_mmap_buf(private->fbdev_bo, vma);
