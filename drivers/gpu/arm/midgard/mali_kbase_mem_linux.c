@@ -1072,6 +1072,7 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 
 	reg->flags &= ~KBASE_REG_FREE;
 	reg->flags |= KBASE_REG_GPU_NX;
+	reg->flags |= KBASE_REG_GPU_CACHED;
 	reg->flags &= ~KBASE_REG_GROWABLE;
 
 	if (*flags & BASE_MEM_PROT_CPU_WR)
@@ -1102,7 +1103,7 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	page2_phys = pages > 2000 ? reg->gpu_alloc->pages[2000] : 0;
 
 	dev_info(kctx->kbdev->dev,
-		 "mali_kbase: imported physical fb seq=%u slot=%u reg_gpu=0x%llx base_phys=0x%llx first_phys=0x%llx pages=%llu visible_pages=%llu flags=0x%llx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx scratch=0x%llx\n",
+		 "mali_kbase: imported physical fb seq=%u slot=%u reg_gpu=0x%llx base_phys=0x%llx first_phys=0x%llx pages=%llu visible_pages=%llu flags=0x%llx reg_flags=0x%lx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx scratch=0x%llx\n",
 		 seq,
 		 slot,
 		 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
@@ -1111,6 +1112,7 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		 (unsigned long long)pages,
 		 (unsigned long long)visible_pages,
 		 (unsigned long long)*flags,
+		 reg->flags,
 		 (unsigned long long)reg->gpu_alloc->pages[0],
 		 (unsigned long long)page1_phys,
 		 (unsigned long long)page2_phys,
