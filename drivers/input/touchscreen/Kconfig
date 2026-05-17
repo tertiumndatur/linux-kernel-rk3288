@@ -437,6 +437,39 @@ config TOUCHSCREEN_ILI210X
 	  To compile this driver as a module, choose M here: the
 	  module will be called ili210x.
 
+config TOUCHSCREEN_ILI2116
+	tristate "Ilitek ILI2110/ILI2116 touchscreen"
+	depends on I2C
+	help
+	  Say Y here if you have an Ilitek ILI2110 or ILI2116
+	  touchscreen controller.
+
+	  If unsure, say N.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called ili2116.
+
+config TOUCHSCREEN_ILI2117
+	tristate "Ilitek ILI2117 touchscreen"
+	depends on I2C
+	select TOUCHSCREEN_ILI210X
+	help
+	  Compatibility option for vendor configurations using a
+	  separate ILI2117 symbol. The driver is provided by ili210x.
+
+	  If unsure, say N.
+
+config TOUCHSCREEN_ILI2131
+	tristate "Ilitek ILI2131 touchscreen"
+	depends on I2C
+	select TOUCHSCREEN_ILITEK
+	help
+	  Compatibility option for vendor configurations using a
+	  separate ILI2131 symbol. The driver is provided by
+	  ilitek_ts_i2c.
+
+	  If unsure, say N.
+
 config TOUCHSCREEN_ILITEK
 	tristate "Ilitek I2C 213X/23XX/25XX/Lego Series Touch ICs"
 	depends on I2C

@@ -16,6 +16,7 @@
 
 #define ILI210X_DATA_SIZE	64
 #define ILI211X_DATA_SIZE	43
+#define ILI211X_PACKET_ID	0x5a
 #define ILI251X_DATA_SIZE1	31
 #define ILI251X_DATA_SIZE2	20
 
@@ -122,6 +123,13 @@ static int ili211x_read_touch_data(struct i2c_client *client, u8 *data)
 		error = ret < 0 ? ret : -EIO;
 		dev_err(&client->dev, "%s failed: %d\n", __func__, error);
 		return error;
+	}
+
+	if (data[0] != ILI211X_PACKET_ID) {
+		dev_err(&client->dev,
+			"bad packet ID (expected 0x%02x): 0x%02x\n",
+			ILI211X_PACKET_ID, data[0]);
+		return -EIO;
 	}
 
 	/* This chip uses custom checksum at the end of data */
@@ -489,7 +497,6 @@ static int ili210x_i2c_probe(struct i2c_client *client,
 static const struct i2c_device_id ili210x_i2c_id[] = {
 	{ "ili210x", (long)&ili210x_chip },
 	{ "ili2117", (long)&ili211x_chip },
-	{ "ili2116", (long)&ili211x_chip },
 	{ "ili2120", (long)&ili212x_chip },
 	{ "ili251x", (long)&ili251x_chip },
 	{ }
@@ -499,7 +506,6 @@ MODULE_DEVICE_TABLE(i2c, ili210x_i2c_id);
 static const struct of_device_id ili210x_dt_ids[] = {
 	{ .compatible = "ilitek,ili210x", .data = &ili210x_chip },
 	{ .compatible = "ilitek,ili2117", .data = &ili211x_chip },
-	{ .compatible = "ilitek,ili2116", .data = &ili211x_chip },
 	{ .compatible = "ilitek,ili2120", .data = &ili212x_chip },
 	{ .compatible = "ilitek,ili251x", .data = &ili251x_chip },
 	{ }
