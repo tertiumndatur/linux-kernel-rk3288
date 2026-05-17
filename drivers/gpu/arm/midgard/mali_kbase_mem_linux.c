@@ -1032,15 +1032,33 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 		u64 *flags)
 {
 	static unsigned int raw_fb_import_seq;
+	static struct kbase_context *raw_fb_import_kctx;
+	static struct page *raw_fb_scratch_page;
+	static phys_addr_t raw_fb_scratch_phys;
 	struct kbase_va_region *reg;
 	u64 pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
+	u64 visible_pages = (800 * 1280 * 4) >> PAGE_SHIFT;
 	phys_addr_t page1_phys;
 	phys_addr_t page2_phys;
+	phys_addr_t first_phys;
+	unsigned int slot;
 	unsigned int seq;
 	unsigned int i;
 
 	if (!PAGE_ALIGNED(phys))
 		return NULL;
+
+	if (raw_fb_import_kctx != kctx) {
+		raw_fb_import_kctx = kctx;
+		raw_fb_import_seq = 0;
+	}
+
+	if (!raw_fb_scratch_page) {
+		raw_fb_scratch_page = alloc_page(GFP_KERNEL | __GFP_ZERO);
+		if (!raw_fb_scratch_page)
+			return NULL;
+		raw_fb_scratch_phys = page_to_phys(raw_fb_scratch_page);
+	}
 
 	reg = kbase_alloc_free_region(kctx, 0, pages, KBASE_REG_ZONE_CUSTOM_VA);
 	if (!reg)
@@ -1065,28 +1083,39 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	if (*flags & BASE_MEM_PROT_GPU_RD)
 		reg->flags |= KBASE_REG_GPU_RD;
 
-	for (i = 0; i < pages; i++)
-		reg->gpu_alloc->pages[i] = phys + (i << PAGE_SHIFT);
+	seq = ++raw_fb_import_seq;
+	slot = (seq - 1) % 3;
+	first_phys = phys + (slot * visible_pages << PAGE_SHIFT);
+
+	for (i = 0; i < pages; i++) {
+		if (i < visible_pages)
+			reg->gpu_alloc->pages[i] = first_phys + (i << PAGE_SHIFT);
+		else
+			reg->gpu_alloc->pages[i] = raw_fb_scratch_phys;
+	}
 
 	reg->gpu_alloc->nents = pages;
 	reg->extent = 0;
 	*va_pages = pages;
 	*flags |= KBASE_MEM_IMPORT_HAVE_PAGES;
-	seq = ++raw_fb_import_seq;
 	page1_phys = pages > 1000 ? reg->gpu_alloc->pages[1000] : 0;
 	page2_phys = pages > 2000 ? reg->gpu_alloc->pages[2000] : 0;
 
 	dev_info(kctx->kbdev->dev,
-		 "mali_kbase: imported physical fb seq=%u reg_gpu=0x%llx phys=0x%llx pages=%llu flags=0x%llx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx\n",
+		 "mali_kbase: imported physical fb seq=%u slot=%u reg_gpu=0x%llx base_phys=0x%llx first_phys=0x%llx pages=%llu visible_pages=%llu flags=0x%llx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx scratch=0x%llx\n",
 		 seq,
+		 slot,
 		 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 		 (unsigned long long)phys,
+		 (unsigned long long)first_phys,
 		 (unsigned long long)pages,
+		 (unsigned long long)visible_pages,
 		 (unsigned long long)*flags,
 		 (unsigned long long)reg->gpu_alloc->pages[0],
 		 (unsigned long long)page1_phys,
 		 (unsigned long long)page2_phys,
-		 (unsigned long long)reg->gpu_alloc->pages[pages - 1]);
+		 (unsigned long long)reg->gpu_alloc->pages[pages - 1],
+		 (unsigned long long)raw_fb_scratch_phys);
 
 	return reg;
 
