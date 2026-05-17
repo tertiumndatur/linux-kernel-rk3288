@@ -114,7 +114,8 @@ static int umo_p076md_t_probe(struct mipi_dsi_device *dsi)
 
     dsi->lanes = 4;
     dsi->format = MIPI_DSI_FMT_RGB888;
-    dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_LPM;
+    dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
+                      MIPI_DSI_MODE_LPM;
 
     printk(KERN_INFO "umo_p076md_t: Configuring MIPI-DSI: lanes=%d, format=0x%x, mode_flags=0x%x\n",
            dsi->lanes, dsi->format, dsi->mode_flags);
@@ -160,5 +161,4 @@ module_mipi_dsi_driver(umo_p076md_t_driver);
 MODULE_AUTHOR("Your Name");
 MODULE_DESCRIPTION("Driver for UMO-P076MD-T MIPI-DSI Panel");
 MODULE_LICENSE("GPL");
-
 
