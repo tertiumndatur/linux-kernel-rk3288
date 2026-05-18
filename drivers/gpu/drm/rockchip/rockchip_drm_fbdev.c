@@ -7,7 +7,11 @@
 #include <drm/drm.h>
 #include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
+#include <drm/drm_prime.h>
 #include <drm/drm_probe_helper.h>
+#include <linux/dma-buf.h>
+#include <linux/fdtable.h>
+#include <linux/fcntl.h>
 #include <linux/mm.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/uaccess.h>
@@ -130,23 +134,38 @@ static int rockchip_fbdev_pan_display(struct fb_var_screeninfo *var,
 static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 				unsigned long arg)
 {
-	__u64 phys;
+	struct drm_fb_helper *helper = info->par;
+	struct rockchip_drm_private *private = to_drm_private(helper);
+	struct dma_buf *dmabuf;
+	__u64 prime_fd;
 	int ret;
 
 	if (cmd == ROCKCHIP_FBIOGET_PHYS) {
-		phys = (__u64)info->fix.smem_start;
-		pr_info("rockchipdrmfb: FBIOGET_PHYS smem_start=0x%llx smem_len=%u line=%u page0=0x%llx page1=0x%llx page2=0x%llx current_offs=%u,%u\n",
-			(unsigned long long)phys, info->fix.smem_len,
+		if (!private->fbdev_bo)
+			return -ENODEV;
+
+		dmabuf = drm_gem_prime_export(private->fbdev_bo, O_RDWR);
+		if (IS_ERR(dmabuf))
+			return PTR_ERR(dmabuf);
+
+		ret = dma_buf_fd(dmabuf, O_RDWR);
+		if (ret < 0) {
+			dma_buf_put(dmabuf);
+			return ret;
+		}
+
+		prime_fd = ret;
+		pr_info("rockchipdrmfb: FBIOGET_PHYS dmabuf_fd=%llu smem_start=0x%lx smem_len=%u line=%u current_offs=%u,%u\n",
+			(unsigned long long)prime_fd, info->fix.smem_start,
+			info->fix.smem_len,
 			info->fix.line_length,
-			(unsigned long long)phys,
-			(unsigned long long)(phys +
-				(u64)info->fix.line_length * info->var.yres),
-			(unsigned long long)(phys +
-				(u64)info->fix.line_length * info->var.yres * 2),
 			info->var.xoffset, info->var.yoffset);
 
-		if (copy_to_user((__u64 __user *)arg, &phys, sizeof(phys)))
+		if (copy_to_user((__u64 __user *)arg, &prime_fd,
+				 sizeof(prime_fd))) {
+			close_fd(ret);
 			return -EFAULT;
+		}
 
 		return 0;
 	}
@@ -220,7 +239,6 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	struct drm_framebuffer *fb;
 	unsigned int bytes_per_pixel;
 	unsigned long offset;
-	phys_addr_t fb_phys = 0;
 	struct fb_info *fbi;
 	size_t size;
 	int ret;
@@ -240,7 +258,6 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 		rk_obj = rockchip_gem_create_reserved_object(dev, rmem->base,
 							     rmem->size, true);
 		if (!IS_ERR(rk_obj)) {
-			fb_phys = rmem->base;
 			DRM_DEV_INFO(dev->dev, "framebugger sg_size=%zu size=%zu\n",
 				     (size_t)rmem->size, size);
 		}
@@ -279,10 +296,10 @@ static int rockchip_drm_fbdev_create(struct drm_fb_helper *helper,
 	offset = fbi->var.xoffset * bytes_per_pixel;
 	offset += fbi->var.yoffset * fb->pitches[0];
 
-	dev->mode_config.fb_base = fb_phys;
+	dev->mode_config.fb_base = 0;
 	fbi->screen_base = rk_obj->kvaddr + offset;
 	fbi->screen_size = rk_obj->base.size;
-	fbi->fix.smem_start = fb_phys;
+	fbi->fix.smem_start = 0;
 	fbi->fix.smem_len = rk_obj->base.size;
 
 	DRM_DEV_INFO(dev->dev,
