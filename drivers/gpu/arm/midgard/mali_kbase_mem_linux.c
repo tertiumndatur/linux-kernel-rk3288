@@ -1029,6 +1029,7 @@ bad_flags:
 #ifdef CONFIG_DMA_SHARED_BUFFER
 #define KBASE_FB_MALI_SIZE		(12 * 1024 * 1024)
 #define KBASE_FB_MALI_VISIBLE_SIZE	(800 * 1280 * 4)
+#define KBASE_FB_MALI_DMABUF_TO_RAW	0
 
 static struct kbase_va_region *kbase_mem_from_phys_fb(
 		struct kbase_context *kctx, phys_addr_t phys, u64 *va_pages,
@@ -1188,7 +1189,13 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 		goto no_buf;
 	}
 
-	if (kbase_dmabuf_is_phys_fb(kctx, dma_buf, &fb_phys)) {
+	/*
+	 * The vendor ABI gives userspace a dma-buf fd for the framebuffer.
+	 * Keep that as a normal UMM import; the physical RAW path is only a
+	 * fallback for older experiments that passed a physical address.
+	 */
+	if (KBASE_FB_MALI_DMABUF_TO_RAW &&
+	    kbase_dmabuf_is_phys_fb(kctx, dma_buf, &fb_phys)) {
 		dma_buf_put(dma_buf);
 		return kbase_mem_from_phys_fb(kctx, fb_phys, va_pages, flags);
 	}
