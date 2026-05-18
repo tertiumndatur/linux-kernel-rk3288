@@ -1027,6 +1027,9 @@ bad_flags:
 #endif				/* CONFIG_UMP */
 
 #ifdef CONFIG_DMA_SHARED_BUFFER
+#define KBASE_FB_MALI_SIZE		(12 * 1024 * 1024)
+#define KBASE_FB_MALI_VISIBLE_SIZE	(800 * 1280 * 4)
+
 static struct kbase_va_region *kbase_mem_from_phys_fb(
 		struct kbase_context *kctx, phys_addr_t phys, u64 *va_pages,
 		u64 *flags)
@@ -1036,8 +1039,8 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	static struct page *raw_fb_scratch_page;
 	static phys_addr_t raw_fb_scratch_phys;
 	struct kbase_va_region *reg;
-	u64 pages = (12 * 1024 * 1024) >> PAGE_SHIFT;
-	u64 visible_pages = (800 * 1280 * 4) >> PAGE_SHIFT;
+	u64 pages = KBASE_FB_MALI_SIZE >> PAGE_SHIFT;
+	u64 visible_pages = KBASE_FB_MALI_VISIBLE_SIZE >> PAGE_SHIFT;
 	phys_addr_t page1_phys;
 	phys_addr_t page2_phys;
 	phys_addr_t first_phys;
@@ -1125,11 +1128,56 @@ no_alloc_obj:
 	return NULL;
 }
 
+static bool kbase_dmabuf_is_phys_fb(struct kbase_context *kctx,
+				    struct dma_buf *dma_buf,
+				    phys_addr_t *phys)
+{
+	struct dma_buf_attachment *attachment;
+	struct sg_table *sgt;
+	phys_addr_t first_phys;
+	dma_addr_t first_dma;
+	bool is_fb = false;
+
+	if (dma_buf->size != KBASE_FB_MALI_SIZE)
+		return false;
+
+	attachment = dma_buf_attach(dma_buf, kctx->kbdev->dev);
+	if (IS_ERR_OR_NULL(attachment))
+		return false;
+
+	sgt = dma_buf_map_attachment(attachment, DMA_BIDIRECTIONAL);
+	if (IS_ERR_OR_NULL(sgt))
+		goto out_detach;
+
+	if (sgt->sgl) {
+		first_dma = sg_dma_address(sgt->sgl);
+		first_phys = sg_phys(sgt->sgl);
+		is_fb = PAGE_ALIGNED(first_dma) &&
+			first_dma == first_phys &&
+			sgt->nents == 1 &&
+			sg_dma_len(sgt->sgl) >= KBASE_FB_MALI_SIZE;
+		if (is_fb)
+			*phys = (phys_addr_t)first_dma;
+
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: framebuffer dmabuf probe size=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u route_raw=%d\n",
+			 dma_buf->size, sgt->nents, &first_dma, &first_phys,
+			 sg_dma_len(sgt->sgl), is_fb);
+	}
+
+	dma_buf_unmap_attachment(attachment, sgt, DMA_BIDIRECTIONAL);
+out_detach:
+	dma_buf_detach(dma_buf, attachment);
+
+	return is_fb;
+}
+
 static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, int fd, u64 *va_pages, u64 *flags)
 {
 	struct kbase_va_region *reg;
 	struct dma_buf *dma_buf;
 	struct dma_buf_attachment *dma_attachment;
+	phys_addr_t fb_phys;
 	bool shared_zone = false;
 
 	dma_buf = dma_buf_get(fd);
@@ -1138,6 +1186,11 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 			return kbase_mem_from_phys_fb(kctx, (phys_addr_t)fd,
 						      va_pages, flags);
 		goto no_buf;
+	}
+
+	if (kbase_dmabuf_is_phys_fb(kctx, dma_buf, &fb_phys)) {
+		dma_buf_put(dma_buf);
+		return kbase_mem_from_phys_fb(kctx, fb_phys, va_pages, flags);
 	}
 
 	dma_attachment = dma_buf_attach(dma_buf, kctx->kbdev->dev);
