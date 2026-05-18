@@ -26,12 +26,15 @@
 /*
  * The output flags should be a combination of the following values:
  * KBASE_REG_CPU_CACHED: CPU cache should be enabled.
+ * KBASE_REG_GPU_CACHED: GPU cache should be enabled.
  */
 u32 kbase_cache_enabled(u32 flags, u32 nr_pages)
 {
 	u32 cache_flags = 0;
 
 	CSTD_UNUSED(nr_pages);
+
+	cache_flags |= KBASE_REG_GPU_CACHED;
 
 	if (flags & BASE_MEM_CACHED_CPU)
 		cache_flags |= KBASE_REG_CPU_CACHED;

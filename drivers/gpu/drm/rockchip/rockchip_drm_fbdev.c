@@ -25,8 +25,6 @@
 #define to_drm_private(x) \
 		container_of(x, struct rockchip_drm_private, fbdev_helper)
 
-#define ROCKCHIP_FBIOGET_PHYS	_IOR('F', 0x21, __u64)
-
 static int rockchip_fbdev_open(struct fb_info *info, int user)
 {
 	u64 visible_phys = (u64)info->fix.smem_start +
@@ -136,33 +134,36 @@ static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 {
 	struct drm_fb_helper *helper = info->par;
 	struct rockchip_drm_private *private = to_drm_private(helper);
+	struct fb_dmabuf_export dmaexp;
 	struct dma_buf *dmabuf;
-	__u64 prime_fd;
+	void __user *argp = (void __user *)arg;
 	int ret;
 
-	if (cmd == ROCKCHIP_FBIOGET_PHYS) {
+	if (cmd == FBIOGET_DMABUF) {
 		if (!private->fbdev_bo)
 			return -ENODEV;
+
+		if (copy_from_user(&dmaexp, argp, sizeof(dmaexp)))
+			return -EFAULT;
 
 		dmabuf = drm_gem_prime_export(private->fbdev_bo, O_RDWR);
 		if (IS_ERR(dmabuf))
 			return PTR_ERR(dmabuf);
 
-		ret = dma_buf_fd(dmabuf, O_RDWR);
+		ret = dma_buf_fd(dmabuf, dmaexp.flags);
 		if (ret < 0) {
 			dma_buf_put(dmabuf);
 			return ret;
 		}
 
-		prime_fd = ret;
-		pr_info("rockchipdrmfb: FBIOGET_PHYS dmabuf_fd=%llu smem_start=0x%lx smem_len=%u line=%u current_offs=%u,%u\n",
-			(unsigned long long)prime_fd, info->fix.smem_start,
+		dmaexp.fd = ret;
+		pr_info("rockchipdrmfb: FBIOGET_DMABUF dmabuf_fd=%u fd_flags=0x%x smem_start=0x%lx smem_len=%u line=%u current_offs=%u,%u\n",
+			dmaexp.fd, dmaexp.flags, info->fix.smem_start,
 			info->fix.smem_len,
 			info->fix.line_length,
 			info->var.xoffset, info->var.yoffset);
 
-		if (copy_to_user((__u64 __user *)arg, &prime_fd,
-				 sizeof(prime_fd))) {
+		if (copy_to_user(argp, &dmaexp, sizeof(dmaexp))) {
 			close_fd(ret);
 			return -EFAULT;
 		}
