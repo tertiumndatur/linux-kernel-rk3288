@@ -2178,6 +2178,19 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 	pa = kbase_get_gpu_phy_pages(reg);
 	KBASE_DEBUG_ASSERT(pa);
 
+	if (sgt->sgl) {
+		dma_addr_t first_dma = sg_dma_address(sgt->sgl);
+		phys_addr_t first_phys = sg_phys(sgt->sgl);
+
+		dev_info_ratelimited(kctx->kbdev->dev,
+				     "mali_kbase: UMM map dmabuf size=%zu gpu_va=0x%llx pages=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u flags=0x%lx\n",
+				     alloc->imported.umm.dma_buf->size,
+				     (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
+				     reg->nr_pages, sgt->nents, &first_dma,
+				     &first_phys, sg_dma_len(sgt->sgl),
+				     reg->flags);
+	}
+
 	for_each_sg(sgt->sgl, s, sgt->nents, i) {
 		int j;
 		size_t pages = PFN_UP(sg_dma_len(s));
