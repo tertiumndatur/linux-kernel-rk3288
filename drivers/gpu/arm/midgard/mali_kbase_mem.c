@@ -2192,6 +2192,11 @@ static void kbase_jd_user_buf_unmap(struct kbase_context *kctx,
 #define KBASE_FB_MALI_VISIBLE_SIZE	(800 * 1280 * 4)
 #define KBASE_FB_MALI_VISIBLE_PAGES	(KBASE_FB_MALI_VISIBLE_SIZE >> PAGE_SHIFT)
 
+static unsigned int kbase_fb_mali_visible_pages =
+	KBASE_FB_MALI_VISIBLE_PAGES;
+module_param_named(fbdev_fb_visible_pages,
+		   kbase_fb_mali_visible_pages, uint, 0644);
+
 static unsigned int kbase_fb_mali_slot_stride_pages =
 	KBASE_FB_MALI_VISIBLE_PAGES;
 module_param_named(fbdev_fb_slot_stride_pages,
@@ -2203,8 +2208,24 @@ module_param_named(fbdev_fb_slot_stride_pages,
  * 2: clamp pages outside the dmabuf to the last fb dmabuf page.
  * 3: identity-map the full dmabuf for all fb imports.
  */
-static unsigned int kbase_fb_mali_tail_mode;
+static unsigned int kbase_fb_mali_tail_mode = 3;
 module_param_named(fbdev_fb_tail_mode, kbase_fb_mali_tail_mode, uint, 0644);
+
+static const char *kbase_fb_mali_tail_mode_name(unsigned int tail_mode)
+{
+	switch (tail_mode) {
+	case 0:
+		return "slot-scratch";
+	case 1:
+		return "cyclic";
+	case 2:
+		return "slot-clamp";
+	case 3:
+		return "linear";
+	default:
+		return "unknown";
+	}
+}
 
 static int kbase_jd_umm_map(struct kbase_context *kctx,
 		struct kbase_va_region *reg)
@@ -2219,6 +2240,7 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 	phys_addr_t fb_scratch_phys = 0;
 	dma_addr_t fb_base_dma = 0;
 	size_t fb_total_pages = 0;
+	unsigned int fb_visible_pages = READ_ONCE(kbase_fb_mali_visible_pages);
 	unsigned int fb_slot_stride_pages = READ_ONCE(kbase_fb_mali_slot_stride_pages);
 	unsigned int fb_tail_mode = READ_ONCE(kbase_fb_mali_tail_mode);
 
@@ -2233,8 +2255,12 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 			return -ENOMEM;
 		fb_scratch_phys = page_to_phys(kctx->aliasing_sink_page);
 		fb_total_pages = alloc->imported.umm.dma_buf->size >> PAGE_SHIFT;
+		if (!fb_visible_pages)
+			fb_visible_pages = KBASE_FB_MALI_VISIBLE_PAGES;
+		if (fb_total_pages && fb_visible_pages > fb_total_pages)
+			fb_visible_pages = fb_total_pages;
 		if (!fb_slot_stride_pages)
-			fb_slot_stride_pages = KBASE_FB_MALI_VISIBLE_PAGES;
+			fb_slot_stride_pages = fb_visible_pages;
 	}
 
 	sgt = dma_buf_map_attachment(alloc->imported.umm.dma_attachment,
@@ -2255,14 +2281,16 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 
 		fb_base_dma = first_dma;
 		dev_info_ratelimited(kctx->kbdev->dev,
-				     "mali_kbase: UMM map dmabuf size=%zu gpu_va=0x%llx pages=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u flags=0x%lx fbdev_fb=%d slot=%u stride_pages=%u tail_mode=%u\n",
+				     "mali_kbase: UMM map dmabuf size=%zu gpu_va=0x%llx pages=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u flags=0x%lx fbdev_fb=%d slot=%u visible_pages=%u stride_pages=%u tail_mode=%u layout=%s\n",
 				     alloc->imported.umm.dma_buf->size,
 				     (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 				     reg->nr_pages, sgt->nents, &first_dma,
 				     &first_phys, sg_dma_len(sgt->sgl),
 				     reg->flags, alloc->imported.umm.fbdev_fb,
 				     alloc->imported.umm.fbdev_fb_slot,
-				     fb_slot_stride_pages, fb_tail_mode);
+				     fb_visible_pages, fb_slot_stride_pages,
+				     fb_tail_mode,
+				     kbase_fb_mali_tail_mode_name(fb_tail_mode));
 	}
 
 	for_each_sg(sgt->sgl, s, sgt->nents, i) {
@@ -2291,7 +2319,7 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 				if (fb_tail_mode == 3 && fb_total_pages) {
 					dma = fb_base_dma +
 						((count % fb_total_pages) << PAGE_SHIFT);
-				} else if (count < KBASE_FB_MALI_VISIBLE_PAGES) {
+				} else if (count < fb_visible_pages) {
 					size_t fb_index = count +
 						alloc->imported.umm.fbdev_fb_slot *
 						fb_slot_stride_pages;

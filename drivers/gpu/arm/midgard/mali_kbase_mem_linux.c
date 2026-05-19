@@ -1038,6 +1038,11 @@ static bool kbase_fb_mali_dmabuf_to_raw;
 module_param_named(fbdev_fb_dmabuf_to_raw,
 		   kbase_fb_mali_dmabuf_to_raw, bool, 0644);
 
+static unsigned int kbase_fb_mali_raw_visible_pages =
+	KBASE_FB_MALI_VISIBLE_PAGES;
+module_param_named(fbdev_fb_raw_visible_pages,
+		   kbase_fb_mali_raw_visible_pages, uint, 0644);
+
 static unsigned int kbase_fb_mali_raw_slot_stride_pages =
 	KBASE_FB_MALI_VISIBLE_PAGES;
 module_param_named(fbdev_fb_raw_slot_stride_pages,
@@ -1049,29 +1054,47 @@ module_param_named(fbdev_fb_raw_slot_stride_pages,
  * 2: clamp pages outside the fb physical range to the last fb page.
  * 3: identity-map the full fb physical range for all imports.
  */
-static unsigned int kbase_fb_mali_raw_tail_mode;
+static unsigned int kbase_fb_mali_raw_tail_mode = 3;
 module_param_named(fbdev_fb_raw_tail_mode,
 		   kbase_fb_mali_raw_tail_mode, uint, 0644);
+
+static const char *kbase_fb_mali_raw_tail_mode_name(unsigned int tail_mode)
+{
+	switch (tail_mode) {
+	case 0:
+		return "slot-scratch";
+	case 1:
+		return "cyclic";
+	case 2:
+		return "slot-clamp";
+	case 3:
+		return "linear";
+	default:
+		return "unknown";
+	}
+}
 
 static phys_addr_t kbase_fb_mali_raw_page(phys_addr_t phys,
 					  phys_addr_t scratch_phys,
 					  unsigned int page,
 					  unsigned int slot,
+					  unsigned int visible_pages,
 					  unsigned int stride_pages,
 					  unsigned int tail_mode)
 {
 	u64 fb_index;
 	u32 rem;
 
+	if (!visible_pages)
+		visible_pages = KBASE_FB_MALI_VISIBLE_PAGES;
 	if (!stride_pages)
-		stride_pages = KBASE_FB_MALI_VISIBLE_PAGES;
+		stride_pages = visible_pages;
 
 	if (tail_mode == 3)
 		return phys + ((page % KBASE_FB_MALI_PAGES) << PAGE_SHIFT);
 
 	fb_index = page + (u64)slot * stride_pages;
-	if (page < KBASE_FB_MALI_VISIBLE_PAGES &&
-	    fb_index < KBASE_FB_MALI_PAGES)
+	if (page < visible_pages && fb_index < KBASE_FB_MALI_PAGES)
 		return phys + (fb_index << PAGE_SHIFT);
 
 	if (tail_mode == 1) {
@@ -1098,6 +1121,8 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	phys_addr_t page1_phys;
 	phys_addr_t page2_phys;
 	phys_addr_t first_phys;
+	unsigned int visible_pages =
+		READ_ONCE(kbase_fb_mali_raw_visible_pages);
 	unsigned int stride_pages =
 		READ_ONCE(kbase_fb_mali_raw_slot_stride_pages);
 	unsigned int tail_mode = READ_ONCE(kbase_fb_mali_raw_tail_mode);
@@ -1145,14 +1170,18 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 
 	seq = ++raw_fb_import_seq;
 	slot = (seq - 1) % 3;
+	if (!visible_pages)
+		visible_pages = KBASE_FB_MALI_VISIBLE_PAGES;
+	if (visible_pages > KBASE_FB_MALI_PAGES)
+		visible_pages = KBASE_FB_MALI_PAGES;
 	if (!stride_pages)
-		stride_pages = KBASE_FB_MALI_VISIBLE_PAGES;
+		stride_pages = visible_pages;
 	first_phys = phys + ((u64)slot * stride_pages << PAGE_SHIFT);
 
 	for (i = 0; i < pages; i++)
 		reg->gpu_alloc->pages[i] = kbase_fb_mali_raw_page(phys,
-				raw_fb_scratch_phys, i, slot, stride_pages,
-				tail_mode);
+				raw_fb_scratch_phys, i, slot, visible_pages,
+				stride_pages, tail_mode);
 
 	reg->gpu_alloc->nents = pages;
 	reg->extent = 0;
@@ -1162,16 +1191,17 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	page2_phys = pages > 2000 ? reg->gpu_alloc->pages[2000] : 0;
 
 	dev_info(kctx->kbdev->dev,
-		 "mali_kbase: imported physical fb seq=%u slot=%u stride_pages=%u tail_mode=%u reg_gpu=0x%llx base_phys=0x%llx first_phys=0x%llx pages=%llu visible_pages=%u flags=0x%llx reg_flags=0x%lx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx scratch=0x%llx\n",
+		 "mali_kbase: imported physical fb seq=%u slot=%u visible_pages=%u stride_pages=%u tail_mode=%u layout=%s reg_gpu=0x%llx base_phys=0x%llx first_phys=0x%llx pages=%llu flags=0x%llx reg_flags=0x%lx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx scratch=0x%llx\n",
 		 seq,
 		 slot,
+		 visible_pages,
 		 stride_pages,
 		 tail_mode,
+		 kbase_fb_mali_raw_tail_mode_name(tail_mode),
 		 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 		 (unsigned long long)phys,
 		 (unsigned long long)first_phys,
 		 (unsigned long long)pages,
-		 KBASE_FB_MALI_VISIBLE_PAGES,
 		 (unsigned long long)*flags,
 		 reg->flags,
 		 (unsigned long long)reg->gpu_alloc->pages[0],
