@@ -2212,21 +2212,15 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 			dma_addr_t dma;
 
 			if (alloc->imported.umm.fbdev_fb) {
-				size_t fb_index = count;
-
 				/*
 				 * The fbdev userspace imports the same full
-				 * framebuffer dmabuf three times for triple
-				 * buffering. Shift only the zero-based visible
-				 * window for each import; keep the rest of the
-				 * dmabuf identity-mapped so userspace-visible
-				 * offsets inside the 12 MiB buffer remain sane.
+				 * framebuffer dmabuf three times. Expose each
+				 * import as a single visible 800x1280x32 window
+				 * and shift that window to the matching fb page.
 				 */
-				if (count < KBASE_FB_MALI_VISIBLE_PAGES)
-					fb_index = count +
-						alloc->imported.umm.fbdev_fb_slot *
-						KBASE_FB_MALI_VISIBLE_PAGES;
-
+				size_t fb_index = count +
+					alloc->imported.umm.fbdev_fb_slot *
+					KBASE_FB_MALI_VISIBLE_PAGES;
 				dma = sg_dma_address(s) + (fb_index << PAGE_SHIFT);
 			} else {
 				dma = sg_dma_address(s) + (j << PAGE_SHIFT);
@@ -2234,7 +2228,7 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 
 			*pa++ = dma;
 		}
-		WARN_ONCE(j < pages,
+		WARN_ONCE(!alloc->imported.umm.fbdev_fb && j < pages,
 		"sg list from dma_buf_map_attachment > dma_buf->size=%zu\n",
 		alloc->imported.umm.dma_buf->size);
 	}
