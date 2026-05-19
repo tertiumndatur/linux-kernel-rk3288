@@ -471,7 +471,7 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 			}
 
 			dev_info(katom->kctx->kbdev->dev,
-				 "mali_kbase: UMM extres atom=%p jc=0x%llx core=0x%llx res=%u user=0x%llx addr=0x%llx reg_gpu=0x%llx offset=0x%llx page_index=%llu fb_page=%llu dmabuf_size=%zu nents=%zu first_phys=0x%llx ext_phys=0x%llx last_phys=0x%llx exclusive=%d\n",
+				 "mali_kbase: UMM extres atom=%p jc=0x%llx core=0x%llx res=%u user=0x%llx addr=0x%llx reg_gpu=0x%llx offset=0x%llx page_index=%llu fb_page=%llu dmabuf_size=%zu nents=%zu first_phys=0x%llx ext_phys=0x%llx last_phys=0x%llx fbdev_fb=%d slot=%u exclusive=%d\n",
 				 katom, (unsigned long long)katom->jc,
 				 (unsigned long long)katom->core_req, res_no,
 				 (unsigned long long)ext_resource,
@@ -483,7 +483,9 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 				 dmabuf ? dmabuf->size : 0, alloc->nents,
 				 (unsigned long long)first_phys,
 				 (unsigned long long)ext_phys,
-				 (unsigned long long)last_phys, exclusive);
+				 (unsigned long long)last_phys,
+				 alloc->imported.umm.fbdev_fb,
+				 alloc->imported.umm.fbdev_fb_slot, exclusive);
 		}
 	}
 	/* successfully parsed the extres array */

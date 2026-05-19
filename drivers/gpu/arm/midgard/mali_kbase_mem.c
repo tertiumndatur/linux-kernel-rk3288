@@ -2151,6 +2151,9 @@ static void kbase_jd_user_buf_unmap(struct kbase_context *kctx,
 }
 
 #ifdef CONFIG_DMA_SHARED_BUFFER
+#define KBASE_FB_MALI_VISIBLE_SIZE	(800 * 1280 * 4)
+#define KBASE_FB_MALI_VISIBLE_PAGES	(KBASE_FB_MALI_VISIBLE_SIZE >> PAGE_SHIFT)
+
 static int kbase_jd_umm_map(struct kbase_context *kctx,
 		struct kbase_va_region *reg)
 {
@@ -2183,12 +2186,13 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 		phys_addr_t first_phys = sg_phys(sgt->sgl);
 
 		dev_info_ratelimited(kctx->kbdev->dev,
-				     "mali_kbase: UMM map dmabuf size=%zu gpu_va=0x%llx pages=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u flags=0x%lx\n",
+				     "mali_kbase: UMM map dmabuf size=%zu gpu_va=0x%llx pages=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u flags=0x%lx fbdev_fb=%d slot=%u\n",
 				     alloc->imported.umm.dma_buf->size,
 				     (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 				     reg->nr_pages, sgt->nents, &first_dma,
 				     &first_phys, sg_dma_len(sgt->sgl),
-				     reg->flags);
+				     reg->flags, alloc->imported.umm.fbdev_fb,
+				     alloc->imported.umm.fbdev_fb_slot);
 	}
 
 	for_each_sg(sgt->sgl, s, sgt->nents, i) {
@@ -2204,8 +2208,22 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 		(unsigned long long) sg_dma_address(s));
 
 		for (j = 0; (j < pages) && (count < reg->nr_pages); j++,
-				count++)
-			*pa++ = sg_dma_address(s) + (j << PAGE_SHIFT);
+				count++) {
+			dma_addr_t dma;
+
+			if (alloc->imported.umm.fbdev_fb) {
+				if (count < KBASE_FB_MALI_VISIBLE_PAGES)
+					dma = sg_dma_address(s) + (j << PAGE_SHIFT) +
+						((dma_addr_t)alloc->imported.umm.fbdev_fb_slot *
+						 KBASE_FB_MALI_VISIBLE_SIZE);
+				else
+					dma = page_to_phys(kctx->aliasing_sink_page);
+			} else {
+				dma = sg_dma_address(s) + (j << PAGE_SHIFT);
+			}
+
+			*pa++ = dma;
+		}
 		WARN_ONCE(j < pages,
 		"sg list from dma_buf_map_attachment > dma_buf->size=%zu\n",
 		alloc->imported.umm.dma_buf->size);

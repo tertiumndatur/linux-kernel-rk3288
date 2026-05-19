@@ -1323,6 +1323,7 @@ struct kbase_context {
 	u64 *mmu_teardown_pages;
 
 	struct page *aliasing_sink_page;
+	unsigned int fbdev_fb_import_seq;
 
 	struct mutex            mmu_lock;
 	struct mutex            reg_lock; /* To be converted to a rwlock? */

@@ -145,6 +145,8 @@ struct kbase_mem_phy_alloc {
 			struct dma_buf_attachment *dma_attachment;
 			unsigned int current_mapping_usage_count;
 			struct sg_table *sgt;
+			bool fbdev_fb;
+			unsigned int fbdev_fb_slot;
 		} umm;
 #endif /* defined(CONFIG_DMA_SHARED_BUFFER) */
 		struct {

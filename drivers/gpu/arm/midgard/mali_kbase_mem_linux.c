@@ -1178,7 +1178,9 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 	struct kbase_va_region *reg;
 	struct dma_buf *dma_buf;
 	struct dma_buf_attachment *dma_attachment;
-	phys_addr_t fb_phys;
+	phys_addr_t fb_phys = 0;
+	bool fbdev_fb = false;
+	unsigned int fbdev_fb_slot = 0;
 	bool shared_zone = false;
 
 	dma_buf = dma_buf_get(fd);
@@ -1194,10 +1196,19 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 	 * Keep that as a normal UMM import; the physical RAW path is only a
 	 * fallback for older experiments that passed a physical address.
 	 */
-	if (KBASE_FB_MALI_DMABUF_TO_RAW &&
-	    kbase_dmabuf_is_phys_fb(kctx, dma_buf, &fb_phys)) {
+	fbdev_fb = kbase_dmabuf_is_phys_fb(kctx, dma_buf, &fb_phys);
+	if (KBASE_FB_MALI_DMABUF_TO_RAW && fbdev_fb) {
 		dma_buf_put(dma_buf);
 		return kbase_mem_from_phys_fb(kctx, fb_phys, va_pages, flags);
+	}
+
+	if (fbdev_fb) {
+		fbdev_fb_slot = kctx->fbdev_fb_import_seq % 3;
+		kctx->fbdev_fb_import_seq++;
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: framebuffer dmabuf UMM import seq=%u slot=%u phys=0x%llx\n",
+			 kctx->fbdev_fb_import_seq, fbdev_fb_slot,
+			 (unsigned long long)fb_phys);
 	}
 
 	dma_attachment = dma_buf_attach(dma_buf, kctx->kbdev->dev);
@@ -1263,6 +1274,8 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 	reg->gpu_alloc->imported.umm.dma_buf = dma_buf;
 	reg->gpu_alloc->imported.umm.dma_attachment = dma_attachment;
 	reg->gpu_alloc->imported.umm.current_mapping_usage_count = 0;
+	reg->gpu_alloc->imported.umm.fbdev_fb = fbdev_fb;
+	reg->gpu_alloc->imported.umm.fbdev_fb_slot = fbdev_fb_slot;
 	reg->extent = 0;
 
 	return reg;
