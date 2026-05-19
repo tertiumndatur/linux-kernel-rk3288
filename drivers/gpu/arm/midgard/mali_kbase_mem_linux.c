@@ -28,6 +28,7 @@
 #include <linux/mm.h>
 #include <linux/mman.h>
 #include <linux/fs.h>
+#include <linux/math64.h>
 #include <linux/moduleparam.h>
 #include <linux/version.h>
 #include <linux/dma-mapping.h>
@@ -1060,6 +1061,7 @@ static phys_addr_t kbase_fb_mali_raw_page(phys_addr_t phys,
 					  unsigned int tail_mode)
 {
 	u64 fb_index;
+	u32 rem;
 
 	if (!stride_pages)
 		stride_pages = KBASE_FB_MALI_VISIBLE_PAGES;
@@ -1072,8 +1074,10 @@ static phys_addr_t kbase_fb_mali_raw_page(phys_addr_t phys,
 	    fb_index < KBASE_FB_MALI_PAGES)
 		return phys + (fb_index << PAGE_SHIFT);
 
-	if (tail_mode == 1)
-		return phys + ((fb_index % KBASE_FB_MALI_PAGES) << PAGE_SHIFT);
+	if (tail_mode == 1) {
+		rem = do_div(fb_index, KBASE_FB_MALI_PAGES);
+		return phys + ((phys_addr_t)rem << PAGE_SHIFT);
+	}
 
 	if (tail_mode == 2)
 		return phys + ((KBASE_FB_MALI_PAGES - 1) << PAGE_SHIFT);
