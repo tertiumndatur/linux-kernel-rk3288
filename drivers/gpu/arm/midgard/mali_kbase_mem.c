@@ -41,6 +41,41 @@
 #include <mali_kbase_hwaccess_time.h>
 #include <mali_kbase_tlstream.h>
 
+/*
+ * Diagnostic MMU overrides for RK3288/Mali framebuffer bring-up.
+ * -1 keeps the driver-selected value. Set before starting userspace.
+ */
+static int kbase_mmu_memattr_override = -1;
+module_param_named(mmu_memattr_override, kbase_mmu_memattr_override, int, 0644);
+
+/*
+ * -1: keep userspace-requested shareability.
+ *  0: clear shareability.
+ *  1: force inner shareable.
+ *  2: force inner+outer shareable.
+ */
+static int kbase_mmu_share_override = -1;
+module_param_named(mmu_share_override, kbase_mmu_share_override, int, 0644);
+
+static void kbase_apply_mmu_debug_overrides(struct kbase_va_region *reg)
+{
+	int memattr = READ_ONCE(kbase_mmu_memattr_override);
+	int share = READ_ONCE(kbase_mmu_share_override);
+
+	if (memattr >= 0 && memattr <= 7) {
+		reg->flags &= ~KBASE_REG_MEMATTR_MASK;
+		reg->flags |= KBASE_REG_MEMATTR_INDEX(memattr);
+	}
+
+	if (share >= 0) {
+		reg->flags &= ~(KBASE_REG_SHARE_IN | KBASE_REG_SHARE_BOTH);
+		if (share == 1)
+			reg->flags |= KBASE_REG_SHARE_IN;
+		else if (share == 2)
+			reg->flags |= KBASE_REG_SHARE_BOTH;
+	}
+}
+
 /**
  * @brief Check the zone compatibility of two regions.
  */
@@ -1268,6 +1303,8 @@ void kbase_update_region_flags(struct kbase_context *kctx,
 		reg->flags |=
 			KBASE_REG_MEMATTR_INDEX(AS_MEMATTR_INDEX_DEFAULT);
 	}
+
+	kbase_apply_mmu_debug_overrides(reg);
 }
 KBASE_EXPORT_TEST_API(kbase_update_region_flags);
 
@@ -2186,6 +2223,7 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 	unsigned int fb_tail_mode = READ_ONCE(kbase_fb_mali_tail_mode);
 
 	alloc = reg->gpu_alloc;
+	kbase_apply_mmu_debug_overrides(reg);
 
 	KBASE_DEBUG_ASSERT(alloc->type == KBASE_MEM_TYPE_IMPORTED_UMM);
 	KBASE_DEBUG_ASSERT(NULL == alloc->imported.umm.sgt);

@@ -21,7 +21,18 @@
  * Cache Policy API.
  */
 
+#include <linux/moduleparam.h>
+
 #include "mali_kbase_cache_policy.h"
+
+/*
+ * -1: keep the original policy.
+ *  0: do not mark new regions as GPU cached.
+ *  1: force new regions to be GPU cached.
+ */
+static int kbase_gpu_cached_override = -1;
+module_param_named(gpu_cached_override,
+		   kbase_gpu_cached_override, int, 0644);
 
 /*
  * The output flags should be a combination of the following values:
@@ -34,7 +45,8 @@ u32 kbase_cache_enabled(u32 flags, u32 nr_pages)
 
 	CSTD_UNUSED(nr_pages);
 
-	cache_flags |= KBASE_REG_GPU_CACHED;
+	if (READ_ONCE(kbase_gpu_cached_override) != 0)
+		cache_flags |= KBASE_REG_GPU_CACHED;
 
 	if (flags & BASE_MEM_CACHED_CPU)
 		cache_flags |= KBASE_REG_CPU_CACHED;
