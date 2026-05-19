@@ -30,6 +30,7 @@
 #include <linux/kernel.h>
 #include <linux/bug.h>
 #include <linux/compat.h>
+#include <linux/moduleparam.h>
 #include <linux/version.h>
 
 #include <mali_kbase_config.h>
@@ -2154,6 +2155,20 @@ static void kbase_jd_user_buf_unmap(struct kbase_context *kctx,
 #define KBASE_FB_MALI_VISIBLE_SIZE	(800 * 1280 * 4)
 #define KBASE_FB_MALI_VISIBLE_PAGES	(KBASE_FB_MALI_VISIBLE_SIZE >> PAGE_SHIFT)
 
+static unsigned int kbase_fb_mali_slot_stride_pages =
+	KBASE_FB_MALI_VISIBLE_PAGES;
+module_param_named(fbdev_fb_slot_stride_pages,
+		   kbase_fb_mali_slot_stride_pages, uint, 0644);
+
+/*
+ * 0: map pages outside the visible window to the context sink page.
+ * 1: keep shifted mapping in-bounds by wrapping inside the fb dmabuf.
+ * 2: clamp pages outside the dmabuf to the last fb dmabuf page.
+ * 3: identity-map the full dmabuf for all fb imports.
+ */
+static unsigned int kbase_fb_mali_tail_mode;
+module_param_named(fbdev_fb_tail_mode, kbase_fb_mali_tail_mode, uint, 0644);
+
 static int kbase_jd_umm_map(struct kbase_context *kctx,
 		struct kbase_va_region *reg)
 {
@@ -2165,6 +2180,10 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 	size_t count = 0;
 	struct kbase_mem_phy_alloc *alloc;
 	phys_addr_t fb_scratch_phys = 0;
+	dma_addr_t fb_base_dma = 0;
+	size_t fb_total_pages = 0;
+	unsigned int fb_slot_stride_pages = READ_ONCE(kbase_fb_mali_slot_stride_pages);
+	unsigned int fb_tail_mode = READ_ONCE(kbase_fb_mali_tail_mode);
 
 	alloc = reg->gpu_alloc;
 
@@ -2175,6 +2194,9 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 		if (WARN_ON_ONCE(!kctx->aliasing_sink_page))
 			return -ENOMEM;
 		fb_scratch_phys = page_to_phys(kctx->aliasing_sink_page);
+		fb_total_pages = alloc->imported.umm.dma_buf->size >> PAGE_SHIFT;
+		if (!fb_slot_stride_pages)
+			fb_slot_stride_pages = KBASE_FB_MALI_VISIBLE_PAGES;
 	}
 
 	sgt = dma_buf_map_attachment(alloc->imported.umm.dma_attachment,
@@ -2193,14 +2215,16 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 		dma_addr_t first_dma = sg_dma_address(sgt->sgl);
 		phys_addr_t first_phys = sg_phys(sgt->sgl);
 
+		fb_base_dma = first_dma;
 		dev_info_ratelimited(kctx->kbdev->dev,
-				     "mali_kbase: UMM map dmabuf size=%zu gpu_va=0x%llx pages=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u flags=0x%lx fbdev_fb=%d slot=%u\n",
+				     "mali_kbase: UMM map dmabuf size=%zu gpu_va=0x%llx pages=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u flags=0x%lx fbdev_fb=%d slot=%u stride_pages=%u tail_mode=%u\n",
 				     alloc->imported.umm.dma_buf->size,
 				     (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 				     reg->nr_pages, sgt->nents, &first_dma,
 				     &first_phys, sg_dma_len(sgt->sgl),
 				     reg->flags, alloc->imported.umm.fbdev_fb,
-				     alloc->imported.umm.fbdev_fb_slot);
+				     alloc->imported.umm.fbdev_fb_slot,
+				     fb_slot_stride_pages, fb_tail_mode);
 	}
 
 	for_each_sg(sgt->sgl, s, sgt->nents, i) {
@@ -2222,20 +2246,48 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 			if (alloc->imported.umm.fbdev_fb) {
 				/*
 				 * The fbdev userspace imports the same full
-				 * framebuffer dmabuf three times. Only the first
-				 * visible window of each import is a real render
-				 * target; map the tail to scratch memory so the
-				 * three imports do not alias each other's fb pages.
+				 * framebuffer dmabuf three times. Keep the
+				 * visible render target selectable at runtime so
+				 * one kernel can test the vendor slot layout.
 				 */
-				if (count < KBASE_FB_MALI_VISIBLE_PAGES) {
+				if (fb_tail_mode == 3 && fb_total_pages) {
+					dma = fb_base_dma +
+						((count % fb_total_pages) << PAGE_SHIFT);
+				} else if (count < KBASE_FB_MALI_VISIBLE_PAGES) {
 					size_t fb_index = count +
 						alloc->imported.umm.fbdev_fb_slot *
-						KBASE_FB_MALI_VISIBLE_PAGES;
+						fb_slot_stride_pages;
 
-					dma = sg_dma_address(s) +
-						(fb_index << PAGE_SHIFT);
+					if (fb_index < fb_total_pages) {
+						dma = fb_base_dma +
+							(fb_index << PAGE_SHIFT);
+					} else if (fb_tail_mode == 1 && fb_total_pages) {
+						dma = fb_base_dma +
+							((fb_index % fb_total_pages) <<
+							 PAGE_SHIFT);
+					} else if (fb_tail_mode == 2 && fb_total_pages) {
+						dma = fb_base_dma +
+							((fb_total_pages - 1) <<
+							 PAGE_SHIFT);
+					} else {
+						dma = fb_scratch_phys;
+					}
 				} else {
-					dma = fb_scratch_phys;
+					size_t fb_index = count +
+						alloc->imported.umm.fbdev_fb_slot *
+						fb_slot_stride_pages;
+
+					if (fb_tail_mode == 1 && fb_total_pages) {
+						dma = fb_base_dma +
+							((fb_index % fb_total_pages) <<
+							 PAGE_SHIFT);
+					} else if (fb_tail_mode == 2 && fb_total_pages) {
+						dma = fb_base_dma +
+							((fb_total_pages - 1) <<
+							 PAGE_SHIFT);
+					} else {
+						dma = fb_scratch_phys;
+					}
 				}
 			} else {
 				dma = sg_dma_address(s) + (j << PAGE_SHIFT);
