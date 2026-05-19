@@ -2212,12 +2212,17 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 			dma_addr_t dma;
 
 			if (alloc->imported.umm.fbdev_fb) {
-				if (count < KBASE_FB_MALI_VISIBLE_PAGES)
-					dma = sg_dma_address(s) + (j << PAGE_SHIFT) +
-						((dma_addr_t)alloc->imported.umm.fbdev_fb_slot *
-						 KBASE_FB_MALI_VISIBLE_SIZE);
-				else
-					dma = page_to_phys(kctx->aliasing_sink_page);
+				size_t fb_pages =
+					alloc->imported.umm.dma_buf->size >> PAGE_SHIFT;
+				size_t fb_index = count;
+
+				if (fb_pages)
+					fb_index = (count +
+						alloc->imported.umm.fbdev_fb_slot *
+						KBASE_FB_MALI_VISIBLE_PAGES) %
+						fb_pages;
+
+				dma = sg_dma_address(s) + (fb_index << PAGE_SHIFT);
 			} else {
 				dma = sg_dma_address(s) + (j << PAGE_SHIFT);
 			}
