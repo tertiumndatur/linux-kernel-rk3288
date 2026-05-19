@@ -2212,15 +2212,20 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 			dma_addr_t dma;
 
 			if (alloc->imported.umm.fbdev_fb) {
-				size_t fb_pages =
-					alloc->imported.umm.dma_buf->size >> PAGE_SHIFT;
 				size_t fb_index = count;
 
-				if (fb_pages)
-					fb_index = (count +
+				/*
+				 * The fbdev userspace imports the same full
+				 * framebuffer dmabuf three times for triple
+				 * buffering. Shift only the zero-based visible
+				 * window for each import; keep the rest of the
+				 * dmabuf identity-mapped so userspace-visible
+				 * offsets inside the 12 MiB buffer remain sane.
+				 */
+				if (count < KBASE_FB_MALI_VISIBLE_PAGES)
+					fb_index = count +
 						alloc->imported.umm.fbdev_fb_slot *
-						KBASE_FB_MALI_VISIBLE_PAGES) %
-						fb_pages;
+						KBASE_FB_MALI_VISIBLE_PAGES;
 
 				dma = sg_dma_address(s) + (fb_index << PAGE_SHIFT);
 			} else {
