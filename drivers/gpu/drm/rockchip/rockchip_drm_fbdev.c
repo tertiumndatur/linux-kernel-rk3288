@@ -13,6 +13,7 @@
 #include <linux/fdtable.h>
 #include <linux/fcntl.h>
 #include <linux/mm.h>
+#include <linux/moduleparam.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/uaccess.h>
 
@@ -24,6 +25,12 @@
 #define PREFERRED_BPP		32
 #define to_drm_private(x) \
 		container_of(x, struct rockchip_drm_private, fbdev_helper)
+
+static bool rockchip_fbdev_legacy_phys_ioctl = true;
+module_param_named(fbdev_legacy_phys_ioctl,
+		   rockchip_fbdev_legacy_phys_ioctl, bool, 0644);
+MODULE_PARM_DESC(fbdev_legacy_phys_ioctl,
+		 "Return fb physical base from ioctl 0x4621 instead of a dma-buf fd");
 
 static int rockchip_fbdev_open(struct fb_info *info, int user)
 {
@@ -140,6 +147,39 @@ static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 	int ret;
 
 	if (cmd == FBIOGET_DMABUF) {
+		if (READ_ONCE(rockchip_fbdev_legacy_phys_ioctl)) {
+			__u64 phys;
+
+			if (info->var.xoffset || info->var.yoffset) {
+				struct fb_var_screeninfo var = info->var;
+				u32 old_xoffset = info->var.xoffset;
+				u32 old_yoffset = info->var.yoffset;
+				int pan_ret;
+
+				var.xoffset = 0;
+				var.yoffset = 0;
+				pan_ret = drm_fb_helper_pan_display(&var, info);
+				pr_info("rockchipdrmfb: FBIOGET_PHYS reset pan offs=0,0 ret=%d old_offs=%u,%u\n",
+					pan_ret, old_xoffset, old_yoffset);
+			}
+
+			phys = (__u64)info->fix.smem_start;
+			pr_info("rockchipdrmfb: FBIOGET_PHYS smem_start=0x%llx smem_len=%u line=%u page0=0x%llx page1=0x%llx page2=0x%llx current_offs=%u,%u\n",
+				(unsigned long long)phys, info->fix.smem_len,
+				info->fix.line_length,
+				(unsigned long long)phys,
+				(unsigned long long)(phys +
+					(u64)info->fix.line_length * info->var.yres),
+				(unsigned long long)(phys +
+					(u64)info->fix.line_length * info->var.yres * 2),
+				info->var.xoffset, info->var.yoffset);
+
+			if (copy_to_user((__u64 __user *)arg, &phys, sizeof(phys)))
+				return -EFAULT;
+
+			return 0;
+		}
+
 		if (!private->fbdev_bo)
 			return -ENODEV;
 
