@@ -157,9 +157,9 @@ static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 		}
 
 		dmaexp.fd = ret;
-		pr_info("rockchipdrmfb: FBIOGET_DMABUF dmabuf_fd=%u fd_flags=0x%x smem_start=0x%lx smem_len=%u line=%u current_offs=%u,%u\n",
-			dmaexp.fd, dmaexp.flags, info->fix.smem_start,
-			info->fix.smem_len,
+		pr_info("rockchipdrmfb: FBIOGET_DMABUF dmabuf_fd=%u fd_flags=0x%x bo_size=%zu dmabuf_size=%zu smem_start=0x%lx smem_len=%u line=%u current_offs=%u,%u\n",
+			dmaexp.fd, dmaexp.flags, private->fbdev_bo->size,
+			dmabuf->size, info->fix.smem_start, info->fix.smem_len,
 			info->fix.line_length,
 			info->var.xoffset, info->var.yoffset);
 

@@ -449,6 +449,41 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 				 (unsigned long long)ext_phys,
 				 (unsigned long long)alloc->pages[alloc->nents - 1],
 				 alloc->nents, exclusive);
+		} else if (alloc->type == KBASE_MEM_TYPE_IMPORTED_UMM) {
+			phys_addr_t *pages = kbase_get_gpu_phy_pages(reg);
+			struct dma_buf *dmabuf = alloc->imported.umm.dma_buf;
+			u64 reg_gpu = reg->start_pfn << PAGE_SHIFT;
+			u64 offset = ext_addr - reg_gpu;
+			u64 page_index = offset >> PAGE_SHIFT;
+			u64 fb_page_size = dmabuf && dmabuf->size ?
+				div_u64(dmabuf->size, 3) : 0;
+			u64 fb_page = fb_page_size ?
+				div_u64(offset, fb_page_size) : 0;
+			phys_addr_t first_phys = 0;
+			phys_addr_t ext_phys = 0;
+			phys_addr_t last_phys = 0;
+
+			if (pages && alloc->nents) {
+				first_phys = pages[0];
+				last_phys = pages[alloc->nents - 1];
+				if (page_index < alloc->nents)
+					ext_phys = pages[page_index];
+			}
+
+			dev_info(katom->kctx->kbdev->dev,
+				 "mali_kbase: UMM extres atom=%p jc=0x%llx core=0x%llx res=%u user=0x%llx addr=0x%llx reg_gpu=0x%llx offset=0x%llx page_index=%llu fb_page=%llu dmabuf_size=%zu nents=%zu first_phys=0x%llx ext_phys=0x%llx last_phys=0x%llx exclusive=%d\n",
+				 katom, (unsigned long long)katom->jc,
+				 (unsigned long long)katom->core_req, res_no,
+				 (unsigned long long)ext_resource,
+				 (unsigned long long)ext_addr,
+				 (unsigned long long)reg_gpu,
+				 (unsigned long long)offset,
+				 (unsigned long long)page_index,
+				 (unsigned long long)fb_page,
+				 dmabuf ? dmabuf->size : 0, alloc->nents,
+				 (unsigned long long)first_phys,
+				 (unsigned long long)ext_phys,
+				 (unsigned long long)last_phys, exclusive);
 		}
 	}
 	/* successfully parsed the extres array */
