@@ -28,6 +28,7 @@
 #include <linux/mm.h>
 #include <linux/mman.h>
 #include <linux/fs.h>
+#include <linux/moduleparam.h>
 #include <linux/version.h>
 #include <linux/dma-mapping.h>
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)) && \
@@ -1029,7 +1030,56 @@ bad_flags:
 #ifdef CONFIG_DMA_SHARED_BUFFER
 #define KBASE_FB_MALI_SIZE		(12 * 1024 * 1024)
 #define KBASE_FB_MALI_VISIBLE_SIZE	(800 * 1280 * 4)
-#define KBASE_FB_MALI_DMABUF_TO_RAW	0
+#define KBASE_FB_MALI_PAGES		(KBASE_FB_MALI_SIZE >> PAGE_SHIFT)
+#define KBASE_FB_MALI_VISIBLE_PAGES	(KBASE_FB_MALI_VISIBLE_SIZE >> PAGE_SHIFT)
+
+static bool kbase_fb_mali_dmabuf_to_raw;
+module_param_named(fbdev_fb_dmabuf_to_raw,
+		   kbase_fb_mali_dmabuf_to_raw, bool, 0644);
+
+static unsigned int kbase_fb_mali_raw_slot_stride_pages =
+	KBASE_FB_MALI_VISIBLE_PAGES;
+module_param_named(fbdev_fb_raw_slot_stride_pages,
+		   kbase_fb_mali_raw_slot_stride_pages, uint, 0644);
+
+/*
+ * 0: map pages outside the visible window to a scratch page.
+ * 1: keep shifted mapping in-bounds by wrapping inside the fb physical range.
+ * 2: clamp pages outside the fb physical range to the last fb page.
+ * 3: identity-map the full fb physical range for all imports.
+ */
+static unsigned int kbase_fb_mali_raw_tail_mode;
+module_param_named(fbdev_fb_raw_tail_mode,
+		   kbase_fb_mali_raw_tail_mode, uint, 0644);
+
+static phys_addr_t kbase_fb_mali_raw_page(phys_addr_t phys,
+					  phys_addr_t scratch_phys,
+					  unsigned int page,
+					  unsigned int slot,
+					  unsigned int stride_pages,
+					  unsigned int tail_mode)
+{
+	u64 fb_index;
+
+	if (!stride_pages)
+		stride_pages = KBASE_FB_MALI_VISIBLE_PAGES;
+
+	if (tail_mode == 3)
+		return phys + ((page % KBASE_FB_MALI_PAGES) << PAGE_SHIFT);
+
+	fb_index = page + (u64)slot * stride_pages;
+	if (page < KBASE_FB_MALI_VISIBLE_PAGES &&
+	    fb_index < KBASE_FB_MALI_PAGES)
+		return phys + (fb_index << PAGE_SHIFT);
+
+	if (tail_mode == 1)
+		return phys + ((fb_index % KBASE_FB_MALI_PAGES) << PAGE_SHIFT);
+
+	if (tail_mode == 2)
+		return phys + ((KBASE_FB_MALI_PAGES - 1) << PAGE_SHIFT);
+
+	return scratch_phys;
+}
 
 static struct kbase_va_region *kbase_mem_from_phys_fb(
 		struct kbase_context *kctx, phys_addr_t phys, u64 *va_pages,
@@ -1040,11 +1090,13 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	static struct page *raw_fb_scratch_page;
 	static phys_addr_t raw_fb_scratch_phys;
 	struct kbase_va_region *reg;
-	u64 pages = KBASE_FB_MALI_SIZE >> PAGE_SHIFT;
-	u64 visible_pages = KBASE_FB_MALI_VISIBLE_SIZE >> PAGE_SHIFT;
+	u64 pages = KBASE_FB_MALI_PAGES;
 	phys_addr_t page1_phys;
 	phys_addr_t page2_phys;
 	phys_addr_t first_phys;
+	unsigned int stride_pages =
+		READ_ONCE(kbase_fb_mali_raw_slot_stride_pages);
+	unsigned int tail_mode = READ_ONCE(kbase_fb_mali_raw_tail_mode);
 	unsigned int slot;
 	unsigned int seq;
 	unsigned int i;
@@ -1089,14 +1141,14 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 
 	seq = ++raw_fb_import_seq;
 	slot = (seq - 1) % 3;
-	first_phys = phys + (slot * visible_pages << PAGE_SHIFT);
+	if (!stride_pages)
+		stride_pages = KBASE_FB_MALI_VISIBLE_PAGES;
+	first_phys = phys + ((u64)slot * stride_pages << PAGE_SHIFT);
 
-	for (i = 0; i < pages; i++) {
-		if (i < visible_pages)
-			reg->gpu_alloc->pages[i] = first_phys + (i << PAGE_SHIFT);
-		else
-			reg->gpu_alloc->pages[i] = raw_fb_scratch_phys;
-	}
+	for (i = 0; i < pages; i++)
+		reg->gpu_alloc->pages[i] = kbase_fb_mali_raw_page(phys,
+				raw_fb_scratch_phys, i, slot, stride_pages,
+				tail_mode);
 
 	reg->gpu_alloc->nents = pages;
 	reg->extent = 0;
@@ -1106,14 +1158,16 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	page2_phys = pages > 2000 ? reg->gpu_alloc->pages[2000] : 0;
 
 	dev_info(kctx->kbdev->dev,
-		 "mali_kbase: imported physical fb seq=%u slot=%u reg_gpu=0x%llx base_phys=0x%llx first_phys=0x%llx pages=%llu visible_pages=%llu flags=0x%llx reg_flags=0x%lx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx scratch=0x%llx\n",
+		 "mali_kbase: imported physical fb seq=%u slot=%u stride_pages=%u tail_mode=%u reg_gpu=0x%llx base_phys=0x%llx first_phys=0x%llx pages=%llu visible_pages=%u flags=0x%llx reg_flags=0x%lx page0=0x%llx page1=0x%llx page2=0x%llx last=0x%llx scratch=0x%llx\n",
 		 seq,
 		 slot,
+		 stride_pages,
+		 tail_mode,
 		 (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
 		 (unsigned long long)phys,
 		 (unsigned long long)first_phys,
 		 (unsigned long long)pages,
-		 (unsigned long long)visible_pages,
+		 KBASE_FB_MALI_VISIBLE_PAGES,
 		 (unsigned long long)*flags,
 		 reg->flags,
 		 (unsigned long long)reg->gpu_alloc->pages[0],
@@ -1161,9 +1215,10 @@ static bool kbase_dmabuf_is_phys_fb(struct kbase_context *kctx,
 			*phys = (phys_addr_t)first_dma;
 
 		dev_info(kctx->kbdev->dev,
-			 "mali_kbase: framebuffer dmabuf probe size=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u route_raw=%d\n",
+			 "mali_kbase: framebuffer dmabuf probe size=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u fb_match=%d route_raw=%d\n",
 			 dma_buf->size, sgt->nents, &first_dma, &first_phys,
-			 sg_dma_len(sgt->sgl), is_fb);
+			 sg_dma_len(sgt->sgl), is_fb,
+			 is_fb && kbase_fb_mali_dmabuf_to_raw);
 	}
 
 	dma_buf_unmap_attachment(attachment, sgt, DMA_BIDIRECTIONAL);
@@ -1197,7 +1252,7 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 	 * fallback for older experiments that passed a physical address.
 	 */
 	fbdev_fb = kbase_dmabuf_is_phys_fb(kctx, dma_buf, &fb_phys);
-	if (KBASE_FB_MALI_DMABUF_TO_RAW && fbdev_fb) {
+	if (kbase_fb_mali_dmabuf_to_raw && fbdev_fb) {
 		dma_buf_put(dma_buf);
 		return kbase_mem_from_phys_fb(kctx, fb_phys, va_pages, flags);
 	}
