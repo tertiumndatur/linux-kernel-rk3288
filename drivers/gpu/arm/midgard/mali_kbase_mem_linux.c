@@ -1219,9 +1219,6 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 	if (!*va_pages)
 		goto bad_size;
 
-	if (fbdev_fb)
-		*va_pages = KBASE_FB_MALI_VISIBLE_SIZE >> PAGE_SHIFT;
-
 	if (*va_pages > (U64_MAX / PAGE_SIZE))
 		/* 64-bit address range is the max */
 		goto bad_size;

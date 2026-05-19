@@ -2164,11 +2164,19 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 	int err;
 	size_t count = 0;
 	struct kbase_mem_phy_alloc *alloc;
+	phys_addr_t fb_scratch_phys = 0;
 
 	alloc = reg->gpu_alloc;
 
 	KBASE_DEBUG_ASSERT(alloc->type == KBASE_MEM_TYPE_IMPORTED_UMM);
 	KBASE_DEBUG_ASSERT(NULL == alloc->imported.umm.sgt);
+
+	if (alloc->imported.umm.fbdev_fb) {
+		if (WARN_ON_ONCE(!kctx->aliasing_sink_page))
+			return -ENOMEM;
+		fb_scratch_phys = page_to_phys(kctx->aliasing_sink_page);
+	}
+
 	sgt = dma_buf_map_attachment(alloc->imported.umm.dma_attachment,
 			DMA_BIDIRECTIONAL);
 
@@ -2214,21 +2222,28 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 			if (alloc->imported.umm.fbdev_fb) {
 				/*
 				 * The fbdev userspace imports the same full
-				 * framebuffer dmabuf three times. Expose each
-				 * import as a single visible 800x1280x32 window
-				 * and shift that window to the matching fb page.
+				 * framebuffer dmabuf three times. Only the first
+				 * visible window of each import is a real render
+				 * target; map the tail to scratch memory so the
+				 * three imports do not alias each other's fb pages.
 				 */
-				size_t fb_index = count +
-					alloc->imported.umm.fbdev_fb_slot *
-					KBASE_FB_MALI_VISIBLE_PAGES;
-				dma = sg_dma_address(s) + (fb_index << PAGE_SHIFT);
+				if (count < KBASE_FB_MALI_VISIBLE_PAGES) {
+					size_t fb_index = count +
+						alloc->imported.umm.fbdev_fb_slot *
+						KBASE_FB_MALI_VISIBLE_PAGES;
+
+					dma = sg_dma_address(s) +
+						(fb_index << PAGE_SHIFT);
+				} else {
+					dma = fb_scratch_phys;
+				}
 			} else {
 				dma = sg_dma_address(s) + (j << PAGE_SHIFT);
 			}
 
 			*pa++ = dma;
 		}
-		WARN_ONCE(!alloc->imported.umm.fbdev_fb && j < pages,
+		WARN_ONCE(j < pages,
 		"sg list from dma_buf_map_attachment > dma_buf->size=%zu\n",
 		alloc->imported.umm.dma_buf->size);
 	}
