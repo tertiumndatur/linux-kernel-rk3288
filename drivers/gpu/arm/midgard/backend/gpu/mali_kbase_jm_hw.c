@@ -56,11 +56,14 @@ void kbase_job_hw_submit(struct kbase_device *kbdev,
 	struct kbase_context *kctx;
 	u32 cfg;
 	u64 jc_head = katom->jc;
+	bool force_extres_flush;
 
 	KBASE_DEBUG_ASSERT(kbdev);
 	KBASE_DEBUG_ASSERT(katom);
 
 	kctx = katom->kctx;
+	force_extres_flush = (katom->core_req &
+			BASE_JD_REQ_EXTERNAL_RESOURCES) != 0;
 
 	/* Command register must be available */
 	KBASE_DEBUG_ASSERT(kbasep_jm_is_js_free(kbdev, js, kctx));
@@ -83,16 +86,23 @@ void kbase_job_hw_submit(struct kbase_device *kbdev,
 	 * start */
 	cfg = kctx->as_nr;
 
-	if (kbase_hw_has_feature(kbdev, BASE_HW_FEATURE_FLUSH_REDUCTION))
+	if (force_extres_flush)
+		dev_info_once(kbdev->dev,
+			"mali_kbase: forcing job cache maintenance for external resources\n");
+
+	if (kbase_hw_has_feature(kbdev, BASE_HW_FEATURE_FLUSH_REDUCTION) &&
+			!force_extres_flush)
 		cfg |= JS_CONFIG_ENABLE_FLUSH_REDUCTION;
 
 #ifndef CONFIG_MALI_COH_GPU
-	if (0 != (katom->core_req & BASE_JD_REQ_SKIP_CACHE_START))
+	if (!force_extres_flush &&
+			0 != (katom->core_req & BASE_JD_REQ_SKIP_CACHE_START))
 		cfg |= JS_CONFIG_START_FLUSH_NO_ACTION;
 	else
 		cfg |= JS_CONFIG_START_FLUSH_CLEAN_INVALIDATE;
 
-	if (0 != (katom->core_req & BASE_JD_REQ_SKIP_CACHE_END))
+	if (!force_extres_flush &&
+			0 != (katom->core_req & BASE_JD_REQ_SKIP_CACHE_END))
 		cfg |= JS_CONFIG_END_FLUSH_NO_ACTION;
 	else
 		cfg |= JS_CONFIG_END_FLUSH_CLEAN_INVALIDATE;
