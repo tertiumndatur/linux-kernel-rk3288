@@ -26,6 +26,7 @@
 #include <mali_kbase_js.h>
 #include <mali_kbase_tlstream.h>
 #include <mali_kbase_10969_workaround.h>
+#include <linux/moduleparam.h>
 #include <backend/gpu/mali_kbase_cache_policy_backend.h>
 #include <backend/gpu/mali_kbase_device_internal.h>
 #include <backend/gpu/mali_kbase_jm_internal.h>
@@ -43,6 +44,10 @@ static void kbase_gpu_release_atom(struct kbase_device *kbdev,
 					struct kbase_jd_atom *katom,
 					ktime_t *end_timestamp);
 
+static bool kbase_fbdev_fb_force_completion_flush = true;
+module_param_named(fbdev_fb_force_completion_flush,
+		   kbase_fbdev_fb_force_completion_flush, bool, 0644);
+
 static bool
 kbase_atom_uses_cache_flush_external_resource(struct kbase_jd_atom *katom)
 {
@@ -57,6 +62,12 @@ kbase_atom_uses_cache_flush_external_resource(struct kbase_jd_atom *katom)
 	}
 
 	return false;
+}
+
+static bool kbase_atom_has_external_resources(struct kbase_jd_atom *katom)
+{
+	return (katom->core_req & BASE_JD_REQ_EXTERNAL_RESOURCES) &&
+		katom->nr_extres;
 }
 
 /**
@@ -1214,17 +1225,43 @@ void kbase_gpu_complete_hw(struct kbase_device *kbdev, int js,
 {
 	struct kbase_jd_atom *katom = kbase_gpu_inspect(kbdev, js, 0);
 	struct kbase_context *kctx = katom->kctx;
+	bool extres_flush = kbase_atom_uses_cache_flush_external_resource(katom);
+	bool force_extres_flush = READ_ONCE(kbase_fbdev_fb_force_completion_flush) &&
+		kbase_atom_has_external_resources(katom);
 
 	lockdep_assert_held(&kbdev->hwaccess_lock);
 
 	if (completion_code == BASE_JD_EVENT_DONE &&
-	    kbase_atom_uses_cache_flush_external_resource(katom) &&
-	    katom->affinity &&
+	    (extres_flush || force_extres_flush) &&
 	    !katom->need_cache_flush_cores_retained) {
+		u64 retained_cores = katom->affinity;
+
+		if (!retained_cores && force_extres_flush)
+			retained_cores =
+				kbdev->gpu_props.props.raw_props.shader_present;
+
+		if (!retained_cores) {
+			dev_warn_ratelimited(kbdev->dev,
+					     "mali_kbase: external resource complete without retained cores js=%d core=0x%x nr_extres=%u extres_flush=%d force=%d\n",
+					     js, katom->core_req, katom->nr_extres,
+					     extres_flush, force_extres_flush);
+		} else {
+			dev_info_ratelimited(kbdev->dev,
+					     "mali_kbase: external resource complete, flushing GPU caches js=%d core=0x%x affinity=0x%llx retained=0x%llx nr_extres=%u extres_flush=%d force=%d\n",
+					     js, katom->core_req,
+					     (unsigned long long)katom->affinity,
+					     (unsigned long long)retained_cores,
+					     katom->nr_extres, extres_flush,
+					     force_extres_flush);
+			katom->need_cache_flush_cores_retained = retained_cores;
+			kbase_pm_request_cores(kbdev, false, retained_cores);
+		}
+	} else if (completion_code == BASE_JD_EVENT_DONE && extres_flush) {
 		dev_info_ratelimited(kbdev->dev,
-				     "mali_kbase: external framebuffer resource completed, flushing GPU caches\n");
-		katom->need_cache_flush_cores_retained = katom->affinity;
-		kbase_pm_request_cores(kbdev, false, katom->affinity);
+				     "mali_kbase: external resource complete, cache flush already pending js=%d core=0x%x retained=0x%llx\n",
+				     js, katom->core_req,
+				     (unsigned long long)
+				     katom->need_cache_flush_cores_retained);
 	}
 
 	if (kbase_hw_has_issue(kbdev, BASE_HW_ISSUE_6787) &&
