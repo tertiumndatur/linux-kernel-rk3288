@@ -44,7 +44,7 @@ static void kbase_gpu_release_atom(struct kbase_device *kbdev,
 					struct kbase_jd_atom *katom,
 					ktime_t *end_timestamp);
 
-static bool kbase_fbdev_fb_force_completion_flush = true;
+static bool kbase_fbdev_fb_force_completion_flush;
 module_param_named(fbdev_fb_force_completion_flush,
 		   kbase_fbdev_fb_force_completion_flush, bool, 0644);
 
