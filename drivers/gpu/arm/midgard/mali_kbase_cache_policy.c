@@ -26,9 +26,9 @@
 #include "mali_kbase_cache_policy.h"
 
 /*
- * -1: keep the original policy.
- *  0: do not mark new regions as GPU cached.
- *  1: force new regions to be GPU cached.
+ * -1: keep the original global policy.
+ *  0: do not force new regions to be GPU cached globally.
+ *  1: force new regions to be GPU cached globally.
  */
 static int kbase_gpu_cached_override = -1;
 module_param_named(gpu_cached_override,
@@ -45,7 +45,7 @@ u32 kbase_cache_enabled(u32 flags, u32 nr_pages)
 
 	CSTD_UNUSED(nr_pages);
 
-	if (READ_ONCE(kbase_gpu_cached_override) != 0)
+	if (READ_ONCE(kbase_gpu_cached_override) > 0)
 		cache_flags |= KBASE_REG_GPU_CACHED;
 
 	if (flags & BASE_MEM_CACHED_CPU)

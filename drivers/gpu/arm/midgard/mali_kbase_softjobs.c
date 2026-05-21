@@ -21,6 +21,7 @@
 
 #if defined(CONFIG_DMA_SHARED_BUFFER)
 #include <linux/dma-buf.h>
+#include <linux/scatterlist.h>
 #include <asm/cacheflush.h>
 #endif /* defined(CONFIG_DMA_SHARED_BUFFER) */
 #include <linux/dma-mapping.h>
@@ -928,9 +929,8 @@ static int kbase_mem_copy_from_extres(struct kbase_context *kctx,
 	case KBASE_MEM_TYPE_IMPORTED_UMM: {
 		struct dma_buf *dma_buf = gpu_alloc->imported.umm.dma_buf;
 		struct sg_table *sgt = gpu_alloc->imported.umm.sgt;
-		struct scatterlist *sg;
+		struct sg_page_iter piter;
 		unsigned int extres_page_idx = 0;
-		int sg_idx;
 
 		KBASE_DEBUG_ASSERT(dma_buf != NULL);
 		KBASE_DEBUG_ASSERT(sgt != NULL);
@@ -949,36 +949,27 @@ static int kbase_mem_copy_from_extres(struct kbase_context *kctx,
 		if (ret)
 			goto out_unlock;
 
-		for_each_sg(sgt->sgl, sg, sgt->nents, sg_idx) {
-			unsigned int sg_pages = PFN_UP(sg->length);
-			unsigned int page_idx;
-			struct page *base_page = sg_page(sg);
-
-			if (!base_page)
-				continue;
-
-			for (page_idx = 0;
-			     page_idx < sg_pages &&
-			     extres_page_idx < buf_data->nr_extres_pages;
-			     page_idx++, extres_page_idx++) {
-				struct page *extres_pg = nth_page(base_page, page_idx);
-				void *extres_page = kmap(extres_pg);
-
-				if (extres_page)
-					kbase_mem_copy_from_extres_page(kctx,
-							extres_page, pages,
-							buf_data->nr_pages,
-							&target_page_nr,
-							offset, &to_copy);
-
-				kunmap(extres_pg);
-				if (target_page_nr >= buf_data->nr_pages)
-					break;
-			}
+		for_each_sgtable_page(sgt, &piter, 0) {
+			struct page *extres_pg = sg_page_iter_page(&piter);
+			void *extres_page;
 
 			if (extres_page_idx >= buf_data->nr_extres_pages ||
 			    target_page_nr >= buf_data->nr_pages)
 				break;
+
+			if (!extres_pg)
+				continue;
+
+			extres_page = kmap(extres_pg);
+			if (extres_page)
+				kbase_mem_copy_from_extres_page(kctx,
+						extres_page, pages,
+						buf_data->nr_pages,
+						&target_page_nr,
+						offset, &to_copy);
+
+			kunmap(extres_pg);
+			extres_page_idx++;
 		}
 		dma_buf_end_cpu_access(dma_buf,
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0) && !defined(CONFIG_CHROMEOS)

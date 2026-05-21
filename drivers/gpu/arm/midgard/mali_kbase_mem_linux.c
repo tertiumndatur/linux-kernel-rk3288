@@ -1054,7 +1054,7 @@ module_param_named(fbdev_fb_raw_slot_stride_pages,
  * 2: clamp pages outside the fb physical range to the last fb page.
  * 3: identity-map the full fb physical range for all imports.
  */
-static unsigned int kbase_fb_mali_raw_tail_mode = 1;
+static unsigned int kbase_fb_mali_raw_tail_mode = 3;
 module_param_named(fbdev_fb_raw_tail_mode,
 		   kbase_fb_mali_raw_tail_mode, uint, 0644);
 
