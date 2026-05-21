@@ -2309,54 +2309,34 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 				count++) {
 			dma_addr_t dma;
 
-			if (alloc->imported.umm.fbdev_fb) {
+			if (!alloc->imported.umm.fbdev_fb || fb_tail_mode == 3) {
+				dma = sg_dma_address(s) + (j << PAGE_SHIFT);
+			} else {
 				/*
 				 * The fbdev userspace imports the same full
 				 * framebuffer dmabuf three times. Keep the
 				 * visible render target selectable at runtime so
 				 * one kernel can test the vendor slot layout.
 				 */
-				if (fb_tail_mode == 3 && fb_total_pages) {
+				size_t fb_index = count +
+					alloc->imported.umm.fbdev_fb_slot *
+					fb_slot_stride_pages;
+
+				if (count < fb_visible_pages &&
+				    fb_index < fb_total_pages) {
 					dma = fb_base_dma +
-						((count % fb_total_pages) << PAGE_SHIFT);
-				} else if (count < fb_visible_pages) {
-					size_t fb_index = count +
-						alloc->imported.umm.fbdev_fb_slot *
-						fb_slot_stride_pages;
-
-					if (fb_index < fb_total_pages) {
-						dma = fb_base_dma +
-							(fb_index << PAGE_SHIFT);
-					} else if (fb_tail_mode == 1 && fb_total_pages) {
-						dma = fb_base_dma +
-							((fb_index % fb_total_pages) <<
-							 PAGE_SHIFT);
-					} else if (fb_tail_mode == 2 && fb_total_pages) {
-						dma = fb_base_dma +
-							((fb_total_pages - 1) <<
-							 PAGE_SHIFT);
-					} else {
-						dma = fb_scratch_phys;
-					}
+						(fb_index << PAGE_SHIFT);
+				} else if (fb_tail_mode == 1 && fb_total_pages) {
+					dma = fb_base_dma +
+						((fb_index % fb_total_pages) <<
+						 PAGE_SHIFT);
+				} else if (fb_tail_mode == 2 && fb_total_pages) {
+					dma = fb_base_dma +
+						((fb_total_pages - 1) <<
+						 PAGE_SHIFT);
 				} else {
-					size_t fb_index = count +
-						alloc->imported.umm.fbdev_fb_slot *
-						fb_slot_stride_pages;
-
-					if (fb_tail_mode == 1 && fb_total_pages) {
-						dma = fb_base_dma +
-							((fb_index % fb_total_pages) <<
-							 PAGE_SHIFT);
-					} else if (fb_tail_mode == 2 && fb_total_pages) {
-						dma = fb_base_dma +
-							((fb_total_pages - 1) <<
-							 PAGE_SHIFT);
-					} else {
-						dma = fb_scratch_phys;
-					}
+					dma = fb_scratch_phys;
 				}
-			} else {
-				dma = sg_dma_address(s) + (j << PAGE_SHIFT);
 			}
 
 			*pa++ = dma;

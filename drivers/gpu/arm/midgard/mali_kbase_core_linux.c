@@ -1428,14 +1428,26 @@ static const char *kbase_ioctl_name(unsigned int type, unsigned int nr)
 		return "FENCE_VALIDATE";
 	case 24:
 		return "STREAM_CREATE";
+	case 25:
+		return "GET_PROFILING_CONTROLS";
+	case 26:
+		return "SET_PROFILING_CONTROLS";
+	case 27:
+		return "DEBUGFS_MEM_PROFILE_ADD";
 	case 28:
 		return "JOB_SUBMIT";
 	case 29:
 		return "DISJOINT_QUERY";
 	case 31:
 		return "GET_CONTEXT_ID";
+	case 32:
+		return "TLSTREAM_ACQUIRE_V10_4";
+	case 35:
+		return "TLSTREAM_FLUSH";
 	case 36:
 		return "HWCNT_READER_SETUP";
+	case 37:
+		return "SET_PRFCNT_VALUES";
 	case 38:
 		return "SOFT_EVENT_UPDATE";
 	case 39:

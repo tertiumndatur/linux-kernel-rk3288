@@ -1352,6 +1352,7 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 	reg->flags &= ~KBASE_REG_FREE;
 	reg->flags |= KBASE_REG_GPU_NX;	/* UMM is always No eXecute */
 	reg->flags &= ~KBASE_REG_GROWABLE;	/* UMM cannot be grown */
+	reg->flags |= KBASE_REG_GPU_CACHED;
 
 	if (*flags & BASE_MEM_SECURE)
 		reg->flags |= KBASE_REG_SECURE;
@@ -2162,7 +2163,7 @@ static vm_fault_t kbase_cpu_vm_fault(struct vm_fault *vmf)
 	struct kbase_cpu_mapping *map = vma->vm_private_data;
 	pgoff_t rel_pgoff;
 	size_t i;
-	vm_fault_t fault = VM_FAULT_NOPAGE;
+	vm_fault_t fault = VM_FAULT_SIGBUS;
 
 	KBASE_DEBUG_ASSERT(map);
 	KBASE_DEBUG_ASSERT(map->count > 0);
@@ -2197,6 +2198,12 @@ static vm_fault_t kbase_cpu_vm_fault(struct vm_fault *vmf)
 	return VM_FAULT_NOPAGE;
 
 locked_bad_fault:
+	dev_warn_ratelimited(map->kctx->kbdev->dev,
+		"mali_kbase: CPU mmap fault failed addr=0x%lx rel_pgoff=%lu page_off=%lu nents=%zu reg_flags=0x%lx fault=0x%x\n",
+		(unsigned long)vmf->address, (unsigned long)rel_pgoff,
+		(unsigned long)map->page_off, map->alloc->nents,
+		map->alloc->reg ? map->alloc->reg->flags : 0,
+		(unsigned int)fault);
 	kbase_gpu_vm_unlock(map->kctx);
 	return fault;
 }
@@ -2265,12 +2272,10 @@ static int kbase_cpu_mmap(struct kbase_va_region *reg, struct vm_area_struct *vm
 		for (i = 0; i < nr_pages; i++) {
 			unsigned long pfn = PFN_DOWN(page_array[i + start_off]);
 
-			vm_fault_t vmf = vmf_insert_pfn(vma, addr, pfn);
-
-			if (WARN_ON(vmf != VM_FAULT_NOPAGE)) {
-				err = -EFAULT;
+			err = remap_pfn_range(vma, addr, pfn, PAGE_SIZE,
+					      vma->vm_page_prot);
+			if (WARN_ON(err))
 				break;
-			}
 
 			addr += PAGE_SIZE;
 		}
