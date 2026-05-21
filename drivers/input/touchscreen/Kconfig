@@ -423,12 +423,13 @@ config TOUCHSCREEN_HYCON_HY46XX
 	  module will be called hycon-hy46xx.
 
 config TOUCHSCREEN_ILI210X
-	tristate "Ilitek ILI210X based touchscreen"
+	tristate "Ilitek ILI210X/ILI211X/ILI212X/ILI251X touchscreen"
 	depends on I2C
 	help
-	  Say Y here if you have a ILI210X based touchscreen
-	  controller. This driver supports models ILI2102,
-	  ILI2102s, ILI2103, ILI2103s and ILI2105.
+	  Say Y here if you have an ILI210X, ILI211X, ILI212X,
+	  or ILI251X based touchscreen controller. This driver
+	  supports models ILI2102, ILI2102s, ILI2103, ILI2103s,
+	  ILI2105, ILI2116, ILI2117, ILI2120 and ILI251X.
 	  Such kind of chipsets can be found in Amazon Kindle Fire
 	  touchscreens.
 
@@ -436,6 +437,28 @@ config TOUCHSCREEN_ILI210X
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called ili210x.
+
+config TOUCHSCREEN_ILI2116
+	tristate "Ilitek ILI2116 touchscreen support"
+	depends on I2C
+	select TOUCHSCREEN_ILI210X
+	help
+	  Say Y here if you have a touchscreen using an Ilitek
+	  ILI2116 I2C touch controller.
+
+	  This is a compatibility option for defconfigs that enable
+	  ILI2116 by name. The actual driver is ili210x.
+
+config TOUCHSCREEN_ILI2117
+	tristate "Ilitek ILI2117 touchscreen support"
+	depends on I2C
+	select TOUCHSCREEN_ILI210X
+	help
+	  Say Y here if you have a touchscreen using an Ilitek
+	  ILI2117 I2C touch controller.
+
+	  This is a compatibility option for defconfigs that enable
+	  ILI2117 by name. The actual driver is ili210x.
 
 config TOUCHSCREEN_ILITEK
 	tristate "Ilitek I2C 213X/23XX/25XX/Lego Series Touch ICs"
@@ -448,6 +471,17 @@ config TOUCHSCREEN_ILITEK
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called ilitek_ts_i2c.
+
+config TOUCHSCREEN_ILI2131
+	tristate "Ilitek ILI2131 touchscreen support"
+	depends on I2C
+	select TOUCHSCREEN_ILITEK
+	help
+	  Say Y here if you have a touchscreen using an Ilitek
+	  ILI2131 I2C touch controller.
+
+	  This is a compatibility option for defconfigs that enable
+	  ILI2131 by name. The actual driver is ilitek_ts_i2c.
 
 config TOUCHSCREEN_IPROC
 	tristate "IPROC touch panel driver support"
