@@ -1158,7 +1158,6 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	reg->flags &= ~KBASE_REG_FREE;
 	reg->flags |= KBASE_REG_GPU_NX;
 	reg->flags &= ~KBASE_REG_GROWABLE;
-	reg->flags |= KBASE_REG_GPU_CACHED;
 
 	if (*flags & BASE_MEM_PROT_CPU_WR)
 		reg->flags |= KBASE_REG_CPU_WR;

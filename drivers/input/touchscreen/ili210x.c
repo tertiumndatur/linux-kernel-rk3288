@@ -16,7 +16,6 @@
 
 #define ILI210X_DATA_SIZE	64
 #define ILI211X_DATA_SIZE	43
-#define ILI211X_PACKET_ID	0x5a
 #define ILI251X_DATA_SIZE1	31
 #define ILI251X_DATA_SIZE2	20
 
@@ -123,12 +122,6 @@ static int ili211x_read_touch_data(struct i2c_client *client, u8 *data)
 		error = ret < 0 ? ret : -EIO;
 		dev_err(&client->dev, "%s failed: %d\n", __func__, error);
 		return error;
-	}
-
-	if (data[0] != ILI211X_PACKET_ID) {
-		dev_err(&client->dev, "bad packet ID (expected 0x%02x): 0x%02x\n",
-			ILI211X_PACKET_ID, data[0]);
-		return -EIO;
 	}
 
 	/* This chip uses custom checksum at the end of data */
