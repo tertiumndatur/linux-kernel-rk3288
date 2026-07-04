@@ -5,6 +5,7 @@
  */
 
 #include <drm/drm.h>
+#include <drm/drm_client.h>
 #include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_prime.h>
@@ -45,9 +46,56 @@ static int rockchip_fbdev_mmap(struct fb_info *info,
 	return rockchip_gem_mmap_buf(private->fbdev_bo, vma);
 }
 
+static int rockchip_fbdev_pan_display(struct fb_var_screeninfo *var,
+				      struct fb_info *info)
+{
+	struct drm_fb_helper *helper = info->par;
+	struct drm_client_dev *client = &helper->client;
+	struct drm_mode_set *modeset;
+	u32 old_xoffset;
+	u32 old_yoffset;
+	int ret;
+
+	if (!helper->dev || !client->modesets)
+		return drm_fb_helper_pan_display(var, info);
+
+	mutex_lock(&client->modeset_mutex);
+	drm_client_for_each_modeset(modeset, client) {
+		modeset->x = var->xoffset;
+		modeset->y = var->yoffset;
+	}
+	mutex_unlock(&client->modeset_mutex);
+
+	ret = drm_client_modeset_commit_locked(client);
+	if (!ret) {
+		info->var.xoffset = var->xoffset;
+		info->var.yoffset = var->yoffset;
+		return 0;
+	}
+
+	old_xoffset = info->var.xoffset;
+	old_yoffset = info->var.yoffset;
+
+	mutex_lock(&client->modeset_mutex);
+	drm_client_for_each_modeset(modeset, client) {
+		modeset->x = old_xoffset;
+		modeset->y = old_yoffset;
+	}
+	mutex_unlock(&client->modeset_mutex);
+
+	return 0;
+}
+
 static const struct fb_ops rockchip_drm_fbdev_ops = {
 	.owner		= THIS_MODULE,
-	DRM_FB_HELPER_DEFAULT_OPS,
+	.fb_check_var	= drm_fb_helper_check_var,
+	.fb_set_par	= drm_fb_helper_set_par,
+	.fb_setcmap	= drm_fb_helper_setcmap,
+	.fb_blank	= drm_fb_helper_blank,
+	.fb_pan_display	= rockchip_fbdev_pan_display,
+	.fb_debug_enter = drm_fb_helper_debug_enter,
+	.fb_debug_leave = drm_fb_helper_debug_leave,
+	.fb_ioctl	= drm_fb_helper_ioctl,
 	.fb_mmap	= rockchip_fbdev_mmap,
 	.fb_fillrect	= drm_fb_helper_cfb_fillrect,
 	.fb_copyarea	= drm_fb_helper_cfb_copyarea,
