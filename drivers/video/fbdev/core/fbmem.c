@@ -14,6 +14,7 @@
 #include <linux/module.h>
 
 #include <linux/compat.h>
+#include <linux/atomic.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
@@ -1111,6 +1112,7 @@ static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 	struct fb_cmap cmap_from;
 	struct fb_cmap_user cmap;
 	void __user *argp = (void __user *)arg;
+	static atomic_t fb_dmabuf_log_count = ATOMIC_INIT(0);
 	long ret = 0;
 
 	switch (cmd) {
@@ -1211,6 +1213,11 @@ static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 		}
 
 		dmaexp.fd = ret;
+		if (atomic_inc_return(&fb_dmabuf_log_count) <= 32)
+			pr_info("fbmem: FBIOGET_DMABUF id=%s flags=0x%x fd=%ld exp=%s size=%zu\n",
+				info->fix.id, dmaexp.flags, ret,
+				dmabuf->exp_name ? dmabuf->exp_name : "?",
+				dmabuf->size);
 		if (copy_to_user(argp, &dmaexp, sizeof(dmaexp))) {
 			close_fd(ret);
 			ret = -EFAULT;
