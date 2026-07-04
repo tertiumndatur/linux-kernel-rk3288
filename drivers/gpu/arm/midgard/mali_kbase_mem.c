@@ -2208,7 +2208,7 @@ module_param_named(fbdev_fb_slot_stride_pages,
  * 2: clamp pages outside the dmabuf to the last fb dmabuf page.
  * 3: identity-map the full dmabuf for all fb imports.
  */
-static unsigned int kbase_fb_mali_tail_mode = 3;
+static unsigned int kbase_fb_mali_tail_mode = 0;
 module_param_named(fbdev_fb_tail_mode, kbase_fb_mali_tail_mode, uint, 0644);
 
 static const char *kbase_fb_mali_tail_mode_name(unsigned int tail_mode)

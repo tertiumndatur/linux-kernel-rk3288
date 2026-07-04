@@ -143,19 +143,6 @@ static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 				return -ENODEV;
 			}
 
-			if (info->var.xoffset || info->var.yoffset) {
-				struct fb_var_screeninfo var = info->var;
-				u32 old_xoffset = info->var.xoffset;
-				u32 old_yoffset = info->var.yoffset;
-				int pan_ret;
-
-				var.xoffset = 0;
-				var.yoffset = 0;
-				pan_ret = drm_fb_helper_pan_display(&var, info);
-				pr_info("rockchipdrmfb: FBIOGET_PHYS reset pan offs=0,0 ret=%d old_offs=%u,%u\n",
-					pan_ret, old_xoffset, old_yoffset);
-			}
-
 			phys = (__u64)info->fix.smem_start;
 			pr_info("rockchipdrmfb: FBIOGET_PHYS smem_start=0x%llx smem_len=%u line=%u page0=0x%llx page1=0x%llx page2=0x%llx current_offs=%u,%u\n",
 				(unsigned long long)phys, info->fix.smem_len,
