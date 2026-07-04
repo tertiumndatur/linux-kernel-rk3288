@@ -409,7 +409,12 @@ static int kbase_dispatch(struct kbase_context *kctx, void * const args, u32 arg
 					(enum base_mem_import_type)
 					mem_import->type,
 					phandle,
-					mem_import->padding,
+					/*
+					 * Vendor 5.15.97 dispatch passes zero padding for
+					 * the 0x30 MEM_IMPORT ioctl. Offset 20 in this legacy
+					 * ABI can contain uninitialized userspace data.
+					 */
+					0,
 					&mem_import->gpu_va,
 					&mem_import->va_pages,
 					&mem_import->flags)) {
