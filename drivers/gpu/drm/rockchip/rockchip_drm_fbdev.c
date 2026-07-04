@@ -26,7 +26,7 @@
 #define to_drm_private(x) \
 		container_of(x, struct rockchip_drm_private, fbdev_helper)
 
-static bool rockchip_fbdev_legacy_phys_ioctl = true;
+static bool rockchip_fbdev_legacy_phys_ioctl;
 module_param_named(fbdev_legacy_phys_ioctl,
 		   rockchip_fbdev_legacy_phys_ioctl, bool, 0644);
 MODULE_PARM_DESC(fbdev_legacy_phys_ioctl,

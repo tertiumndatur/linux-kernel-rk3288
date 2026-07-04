@@ -1289,6 +1289,12 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx,
 	 * fallback for older experiments that passed a physical address.
 	 */
 	fbdev_fb = kbase_dmabuf_is_phys_fb(kctx, dma_buf, &fb_phys);
+	if (fbdev_fb && padding) {
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: ignoring framebuffer dmabuf padding=%u\n",
+			 padding);
+		padding = 0;
+	}
 	if (kbase_fb_mali_dmabuf_to_raw && fbdev_fb) {
 		dma_buf_put(dma_buf);
 		return kbase_mem_from_phys_fb(kctx, fb_phys, va_pages, flags);
