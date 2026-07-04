@@ -2189,44 +2189,6 @@ static void kbase_jd_user_buf_unmap(struct kbase_context *kctx,
 }
 
 #ifdef CONFIG_DMA_SHARED_BUFFER
-#define KBASE_FB_MALI_VISIBLE_SIZE	(800 * 1280 * 4)
-#define KBASE_FB_MALI_VISIBLE_PAGES	(KBASE_FB_MALI_VISIBLE_SIZE >> PAGE_SHIFT)
-
-static unsigned int kbase_fb_mali_visible_pages =
-	KBASE_FB_MALI_VISIBLE_PAGES;
-module_param_named(fbdev_fb_visible_pages,
-		   kbase_fb_mali_visible_pages, uint, 0644);
-
-static unsigned int kbase_fb_mali_slot_stride_pages =
-	KBASE_FB_MALI_VISIBLE_PAGES;
-module_param_named(fbdev_fb_slot_stride_pages,
-		   kbase_fb_mali_slot_stride_pages, uint, 0644);
-
-/*
- * 0: map pages outside the visible window to the context sink page.
- * 1: keep shifted mapping in-bounds by wrapping inside the fb dmabuf.
- * 2: clamp pages outside the dmabuf to the last fb dmabuf page.
- * 3: identity-map the full dmabuf for all fb imports.
- */
-static unsigned int kbase_fb_mali_tail_mode = 0;
-module_param_named(fbdev_fb_tail_mode, kbase_fb_mali_tail_mode, uint, 0644);
-
-static const char *kbase_fb_mali_tail_mode_name(unsigned int tail_mode)
-{
-	switch (tail_mode) {
-	case 0:
-		return "slot-scratch";
-	case 1:
-		return "cyclic";
-	case 2:
-		return "slot-clamp";
-	case 3:
-		return "linear";
-	default:
-		return "unknown";
-	}
-}
-
 static int kbase_jd_umm_map(struct kbase_context *kctx,
 		struct kbase_va_region *reg)
 {
@@ -2237,31 +2199,12 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 	int err;
 	size_t count = 0;
 	struct kbase_mem_phy_alloc *alloc;
-	phys_addr_t fb_scratch_phys = 0;
-	dma_addr_t fb_base_dma = 0;
-	size_t fb_total_pages = 0;
-	unsigned int fb_visible_pages = READ_ONCE(kbase_fb_mali_visible_pages);
-	unsigned int fb_slot_stride_pages = READ_ONCE(kbase_fb_mali_slot_stride_pages);
-	unsigned int fb_tail_mode = READ_ONCE(kbase_fb_mali_tail_mode);
 
 	alloc = reg->gpu_alloc;
 	kbase_apply_mmu_debug_overrides(reg);
 
 	KBASE_DEBUG_ASSERT(alloc->type == KBASE_MEM_TYPE_IMPORTED_UMM);
 	KBASE_DEBUG_ASSERT(NULL == alloc->imported.umm.sgt);
-
-	if (alloc->imported.umm.fbdev_fb) {
-		if (WARN_ON_ONCE(!kctx->aliasing_sink_page))
-			return -ENOMEM;
-		fb_scratch_phys = page_to_phys(kctx->aliasing_sink_page);
-		fb_total_pages = alloc->imported.umm.dma_buf->size >> PAGE_SHIFT;
-		if (!fb_visible_pages)
-			fb_visible_pages = KBASE_FB_MALI_VISIBLE_PAGES;
-		if (fb_total_pages && fb_visible_pages > fb_total_pages)
-			fb_visible_pages = fb_total_pages;
-		if (!fb_slot_stride_pages)
-			fb_slot_stride_pages = fb_visible_pages;
-	}
 
 	sgt = dma_buf_map_attachment(alloc->imported.umm.dma_attachment,
 			DMA_BIDIRECTIONAL);
@@ -2274,24 +2217,6 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 
 	pa = kbase_get_gpu_phy_pages(reg);
 	KBASE_DEBUG_ASSERT(pa);
-
-	if (sgt->sgl) {
-		dma_addr_t first_dma = sg_dma_address(sgt->sgl);
-		phys_addr_t first_phys = sg_phys(sgt->sgl);
-
-		fb_base_dma = first_dma;
-		dev_info_ratelimited(kctx->kbdev->dev,
-				     "mali_kbase: UMM map dmabuf size=%zu gpu_va=0x%llx pages=%zu nents=%u first_dma=%pad first_phys=%pa first_len=%u flags=0x%lx fbdev_fb=%d slot=%u visible_pages=%u stride_pages=%u tail_mode=%u layout=%s\n",
-				     alloc->imported.umm.dma_buf->size,
-				     (unsigned long long)(reg->start_pfn << PAGE_SHIFT),
-				     reg->nr_pages, sgt->nents, &first_dma,
-				     &first_phys, sg_dma_len(sgt->sgl),
-				     reg->flags, alloc->imported.umm.fbdev_fb,
-				     alloc->imported.umm.fbdev_fb_slot,
-				     fb_visible_pages, fb_slot_stride_pages,
-				     fb_tail_mode,
-				     kbase_fb_mali_tail_mode_name(fb_tail_mode));
-	}
 
 	for_each_sg(sgt->sgl, s, sgt->nents, i) {
 		int j;
@@ -2306,44 +2231,8 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 		(unsigned long long) sg_dma_address(s));
 
 		for (j = 0; (j < pages) && (count < reg->nr_pages); j++,
-				count++) {
-			dma_addr_t dma;
-
-			if (!alloc->imported.umm.fbdev_fb || fb_tail_mode == 3) {
-				dma = sg_dma_address(s) + (j << PAGE_SHIFT);
-			} else {
-				/*
-				 * The fbdev userspace imports the same full
-				 * framebuffer dmabuf three times. Keep the
-				 * visible render target selectable at runtime so
-				 * one kernel can test the vendor slot layout.
-				 */
-				size_t fb_index = count +
-					alloc->imported.umm.fbdev_fb_slot *
-					fb_slot_stride_pages;
-
-				if (count < fb_visible_pages &&
-				    fb_index < fb_total_pages) {
-					dma = fb_base_dma +
-						(fb_index << PAGE_SHIFT);
-				} else if (fb_tail_mode == 1 && fb_total_pages) {
-					dma = fb_base_dma +
-						((fb_index % fb_total_pages) <<
-						 PAGE_SHIFT);
-				} else if (fb_tail_mode == 2 && fb_total_pages) {
-					dma = fb_base_dma +
-						((fb_total_pages - 1) <<
-						 PAGE_SHIFT);
-				} else {
-					dma = fb_scratch_phys;
-				}
-			}
-
-			*pa++ = dma;
-		}
-		WARN_ONCE(j < pages,
-		"sg list from dma_buf_map_attachment > dma_buf->size=%zu\n",
-		alloc->imported.umm.dma_buf->size);
+				count++)
+			*pa++ = sg_dma_address(s) + (j << PAGE_SHIFT);
 	}
 
 	if (!(reg->flags & KBASE_REG_IMPORT_PAD) &&

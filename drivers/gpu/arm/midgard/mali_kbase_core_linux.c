@@ -400,41 +400,6 @@ static int kbase_dispatch(struct kbase_context *kctx, void * const args, u32 arg
 #endif
 				phandle = mem_import->phandle.value;
 
-			dev_info(kbdev->dev,
-				 "mali_kbase: MEM_IMPORT_IN type=%u(%s) phandle=0x%08x padding=%u flags=0x%llx\n",
-				 mem_import->type,
-				 mem_import->type == BASE_MEM_IMPORT_TYPE_UMP ? "UMP" :
-				 mem_import->type == BASE_MEM_IMPORT_TYPE_UMM ? "UMM" :
-				 mem_import->type == BASE_MEM_IMPORT_TYPE_USER_BUFFER ?
-				 "USER_BUFFER" : "INVALID",
-				 mem_import->phandle.compat_value,
-				 mem_import->padding,
-				 (unsigned long long)mem_import->flags);
-
-			if (mem_import->type == BASE_MEM_IMPORT_TYPE_UMM &&
-			    phandle) {
-				int umm_fd = -1;
-
-				if (!get_user(umm_fd, (int __user *)phandle))
-					dev_info(kbdev->dev,
-						 "mali_kbase: MEM_IMPORT UMM dma_buf_fd=%d\n",
-						 umm_fd);
-			}
-
-			if (mem_import->type == BASE_MEM_IMPORT_TYPE_USER_BUFFER &&
-			    phandle) {
-				u32 ubuf_addr = 0;
-				u64 ubuf_len = 0;
-
-				get_user(ubuf_addr, (u32 __user *)phandle);
-				get_user(ubuf_len,
-					 (u64 __user *)((u8 __user *)phandle + 8));
-				dev_info(kbdev->dev,
-					 "mali_kbase: MEM_IMPORT USER_BUF addr=0x%08x len=%llu\n",
-					 ubuf_addr,
-					 (unsigned long long)ubuf_len);
-			}
-
 			if (mem_import->type == BASE_MEM_IMPORT_TYPE_INVALID) {
 				ukh->ret = MALI_ERROR_FUNCTION_FAILED;
 				break;
@@ -450,19 +415,6 @@ static int kbase_dispatch(struct kbase_context *kctx, void * const args, u32 arg
 					&mem_import->flags)) {
 				mem_import->type = BASE_MEM_IMPORT_TYPE_INVALID;
 				ukh->ret = MALI_ERROR_FUNCTION_FAILED;
-				dev_info(kbdev->dev,
-					 "mali_kbase: MEM_IMPORT_OUT failed type=%u gpu_va=0x%llx va_pages=%llu flags=0x%llx\n",
-					 mem_import->type,
-					 (unsigned long long)mem_import->gpu_va,
-					 (unsigned long long)mem_import->va_pages,
-					 (unsigned long long)mem_import->flags);
-			} else {
-				dev_info(kbdev->dev,
-					 "mali_kbase: MEM_IMPORT_OUT ok type=%u gpu_va=0x%llx va_pages=%llu flags=0x%llx\n",
-					 mem_import->type,
-					 (unsigned long long)mem_import->gpu_va,
-					 (unsigned long long)mem_import->va_pages,
-					 (unsigned long long)mem_import->flags);
 			}
 			break;
 	}
