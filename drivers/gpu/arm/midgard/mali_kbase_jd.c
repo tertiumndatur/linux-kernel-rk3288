@@ -300,6 +300,7 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 	};
 #endif
 	struct base_external_resource *input_extres;
+	static atomic_t extres_log_count = ATOMIC_INIT(0);
 
 	KBASE_DEBUG_ASSERT(katom);
 	KBASE_DEBUG_ASSERT(katom->core_req & BASE_JD_REQ_EXTERNAL_RESOURCES);
@@ -392,6 +393,17 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 			/* roll back */
 			goto failed_loop;
 		}
+
+		if (atomic_inc_return(&extres_log_count) <= 64)
+			dev_info(katom->kctx->kbdev->dev,
+				 "mali_kbase: JOB extres atom=%d core_req=0x%x nr_extres=%u idx=%u raw=0x%llx addr=0x%llx exclusive=%d reg_start=0x%llx reg_pages=%zu reg_flags=0x%lx alloc_type=%d\n",
+				 kbase_jd_atom_id(katom->kctx, katom),
+				 katom->core_req, katom->nr_extres, res_no,
+				 (unsigned long long)ext_resource,
+				 (unsigned long long)ext_addr, exclusive,
+				 (unsigned long long)reg->start_pfn,
+				 reg->nr_pages, reg->flags,
+				 reg->gpu_alloc->type);
 
 		if (!(katom->core_req & BASE_JD_REQ_SOFT_JOB) &&
 				(reg->flags & KBASE_REG_SECURE)) {

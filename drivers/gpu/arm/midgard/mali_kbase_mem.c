@@ -2199,6 +2199,9 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 	int err;
 	size_t count = 0;
 	struct kbase_mem_phy_alloc *alloc;
+	dma_addr_t first_dma = 0;
+	unsigned int first_len = 0;
+	static atomic_t umm_map_log_count = ATOMIC_INIT(0);
 
 	alloc = reg->gpu_alloc;
 	kbase_apply_mmu_debug_overrides(reg);
@@ -2222,6 +2225,11 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 		int j;
 		size_t pages = PFN_UP(sg_dma_len(s));
 
+		if (!first_len) {
+			first_dma = sg_dma_address(s);
+			first_len = sg_dma_len(s);
+		}
+
 		WARN_ONCE(sg_dma_len(s) & (PAGE_SIZE-1),
 		"sg_dma_len(s)=%u is not a multiple of PAGE_SIZE\n",
 		sg_dma_len(s));
@@ -2234,6 +2242,16 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 				count++)
 			*pa++ = sg_dma_address(s) + (j << PAGE_SHIFT);
 	}
+
+	if (atomic_inc_return(&umm_map_log_count) <= 32)
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: UMM map exp=%s size=%zu nents=%u orig_nents=%u mapped_pages=%zu reg_pages=%zu start=0x%llx flags=0x%lx first_dma=%pad first_len=%u\n",
+			 alloc->imported.umm.dma_buf->exp_name ?
+			 alloc->imported.umm.dma_buf->exp_name : "?",
+			 alloc->imported.umm.dma_buf->size, sgt->nents,
+			 sgt->orig_nents, count, reg->nr_pages,
+			 (unsigned long long)reg->start_pfn, reg->flags,
+			 &first_dma, first_len);
 
 	if (!(reg->flags & KBASE_REG_IMPORT_PAD) &&
 			WARN_ONCE(count < reg->nr_pages,

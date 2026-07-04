@@ -1036,6 +1036,8 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx,
 	struct dma_buf *dma_buf;
 	struct dma_buf_attachment *dma_attachment;
 	bool shared_zone = false;
+	u64 orig_flags = *flags;
+	static atomic_t umm_import_log_count = ATOMIC_INIT(0);
 
 	dma_buf = dma_buf_get(fd);
 	if (IS_ERR_OR_NULL(dma_buf))
@@ -1109,6 +1111,16 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx,
 	reg->gpu_alloc->imported.umm.dma_attachment = dma_attachment;
 	reg->gpu_alloc->imported.umm.current_mapping_usage_count = 0;
 	reg->extent = 0;
+
+	if (atomic_inc_return(&umm_import_log_count) <= 16)
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: UMM import fd=%d exp=%s size=%zu padding=%u va_pages=%llu orig_flags=0x%llx out_flags=0x%llx reg_start=0x%llx reg_pages=%zu reg_flags=0x%lx shared=%d\n",
+			 fd, dma_buf->exp_name ? dma_buf->exp_name : "?",
+			 dma_buf->size, padding, (unsigned long long)*va_pages,
+			 (unsigned long long)orig_flags,
+			 (unsigned long long)*flags,
+			 (unsigned long long)reg->start_pfn, reg->nr_pages,
+			 reg->flags, shared_zone);
 
 	return reg;
 
