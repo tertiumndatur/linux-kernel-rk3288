@@ -8,6 +8,7 @@
 #include <drm/drm_client.h>
 #include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
+#include <drm/drm_gem.h>
 #include <drm/drm_prime.h>
 #include <drm/drm_probe_helper.h>
 #include <linux/atomic.h>
@@ -29,6 +30,7 @@ static struct dma_buf *rockchip_fbdev_dmabuf_export(struct fb_info *info,
 {
 	struct drm_fb_helper *helper = info->par;
 	struct rockchip_drm_private *private = to_drm_private(helper);
+	struct dma_buf *dmabuf;
 	struct rockchip_gem_object *rk_obj;
 	static atomic_t fbdev_export_log_count = ATOMIC_INIT(0);
 
@@ -44,7 +46,13 @@ static struct dma_buf *rockchip_fbdev_dmabuf_export(struct fb_info *info,
 			 &rk_obj->dma_addr, rk_obj->kvaddr, rk_obj->num_pages,
 			 rk_obj->sgt, rk_obj->dma_attrs);
 
-	return drm_gem_prime_export(private->fbdev_bo, O_RDWR);
+	dmabuf = drm_gem_prime_export(private->fbdev_bo, O_RDWR);
+	if (IS_ERR(dmabuf))
+		return dmabuf;
+
+	drm_gem_object_get(private->fbdev_bo);
+
+	return dmabuf;
 }
 
 static int rockchip_fbdev_mmap(struct fb_info *info,
