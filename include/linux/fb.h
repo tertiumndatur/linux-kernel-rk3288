@@ -23,6 +23,7 @@ struct device;
 struct file;
 struct videomode;
 struct device_node;
+struct dma_buf;
 
 /* Definitions below are used in the parsed monitor specs */
 #define FB_DPMS_ACTIVE_OFF	1
@@ -294,6 +295,9 @@ struct fb_ops {
 	/* called at KDB enter and leave time to prepare the console */
 	int (*fb_debug_enter)(struct fb_info *info);
 	int (*fb_debug_leave)(struct fb_info *info);
+
+	/* export framebuffer storage as a dma-buf for userspace GPU import */
+	struct dma_buf *(*fb_dmabuf_export)(struct fb_info *info, __u32 flags);
 };
 
 #ifdef CONFIG_FB_TILEBLITTING

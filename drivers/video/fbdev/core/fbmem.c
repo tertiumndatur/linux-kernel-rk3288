@@ -32,9 +32,11 @@
 #include <linux/kmod.h>
 #include <linux/err.h>
 #include <linux/device.h>
+#include <linux/dma-buf.h>
 #include <linux/efi.h>
 #include <linux/fb.h>
 #include <linux/fbcon.h>
+#include <linux/fdtable.h>
 #include <linux/mem_encrypt.h>
 #include <linux/pci.h>
 #include <linux/string.h>
@@ -1104,6 +1106,8 @@ static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 	const struct fb_ops *fb;
 	struct fb_var_screeninfo var;
 	struct fb_fix_screeninfo fix;
+	struct fb_dmabuf_export dmaexp;
+	struct dma_buf *dmabuf;
 	struct fb_cmap cmap_from;
 	struct fb_cmap_user cmap;
 	void __user *argp = (void __user *)arg;
@@ -1182,6 +1186,37 @@ static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 		fbcon_fb_blanked(info, arg);
 		unlock_fb_info(info);
 		console_unlock();
+		break;
+	case FBIOGET_DMABUF:
+		if (copy_from_user(&dmaexp, argp, sizeof(dmaexp)))
+			return -EFAULT;
+
+		lock_fb_info(info);
+		fb = info->fbops;
+		if (fb->fb_dmabuf_export)
+			dmabuf = fb->fb_dmabuf_export(info, dmaexp.flags);
+		else
+			dmabuf = ERR_PTR(-ENOTTY);
+		unlock_fb_info(info);
+
+		if (IS_ERR(dmabuf)) {
+			ret = PTR_ERR(dmabuf);
+			break;
+		}
+
+		ret = dma_buf_fd(dmabuf, dmaexp.flags);
+		if (ret < 0) {
+			dma_buf_put(dmabuf);
+			break;
+		}
+
+		dmaexp.fd = ret;
+		if (copy_to_user(argp, &dmaexp, sizeof(dmaexp))) {
+			close_fd(ret);
+			ret = -EFAULT;
+		} else {
+			ret = 0;
+		}
 		break;
 	default:
 		lock_fb_info(info);

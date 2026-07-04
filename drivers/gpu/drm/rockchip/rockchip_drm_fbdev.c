@@ -7,7 +7,10 @@
 #include <drm/drm.h>
 #include <drm/drm_fb_helper.h>
 #include <drm/drm_fourcc.h>
+#include <drm/drm_prime.h>
 #include <drm/drm_probe_helper.h>
+#include <linux/err.h>
+#include <linux/fcntl.h>
 #include <linux/of_reserved_mem.h>
 
 #include "rockchip_drm_drv.h"
@@ -18,6 +21,20 @@
 #define PREFERRED_BPP		32
 #define to_drm_private(x) \
 		container_of(x, struct rockchip_drm_private, fbdev_helper)
+
+static struct dma_buf *rockchip_fbdev_dmabuf_export(struct fb_info *info,
+						    __u32 flags)
+{
+	struct drm_fb_helper *helper = info->par;
+	struct rockchip_drm_private *private = to_drm_private(helper);
+
+	(void)flags;
+
+	if (!private->fbdev_bo)
+		return ERR_PTR(-ENODEV);
+
+	return drm_gem_prime_export(private->fbdev_bo, O_RDWR);
+}
 
 static int rockchip_fbdev_mmap(struct fb_info *info,
 			       struct vm_area_struct *vma)
@@ -35,6 +52,7 @@ static const struct fb_ops rockchip_drm_fbdev_ops = {
 	.fb_fillrect	= drm_fb_helper_cfb_fillrect,
 	.fb_copyarea	= drm_fb_helper_cfb_copyarea,
 	.fb_imageblit	= drm_fb_helper_cfb_imageblit,
+	.fb_dmabuf_export = rockchip_fbdev_dmabuf_export,
 };
 
 static struct reserved_mem *rockchip_fbdev_get_reserved_mem(struct drm_device *dev)
