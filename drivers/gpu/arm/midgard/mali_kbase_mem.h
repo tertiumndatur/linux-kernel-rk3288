@@ -263,6 +263,9 @@ struct kbase_va_region {
 
 #define KBASE_REG_DONT_NEED         (1ul << 20)
 
+/* Imported buffer is padded? */
+#define KBASE_REG_IMPORT_PAD        (1ul << 21)
+
 #define KBASE_REG_ZONE_SAME_VA      KBASE_REG_ZONE(0)
 
 /* only used with 32-bit clients */

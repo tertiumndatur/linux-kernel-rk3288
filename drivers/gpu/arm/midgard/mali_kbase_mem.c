@@ -2346,27 +2346,62 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 		alloc->imported.umm.dma_buf->size);
 	}
 
-	if (WARN_ONCE(count < reg->nr_pages,
+	if (!(reg->flags & KBASE_REG_IMPORT_PAD) &&
+			WARN_ONCE(count < reg->nr_pages,
 			"sg list from dma_buf_map_attachment < dma_buf->size=%zu\n",
 			alloc->imported.umm.dma_buf->size)) {
 		err = -EINVAL;
-		goto out;
+		goto err_unmap_attachment;
+	}
+
+	if (reg->flags & KBASE_REG_IMPORT_PAD) {
+		phys_addr_t pad_phys;
+		size_t real_pages = count;
+
+		if (WARN_ON_ONCE(!kctx->aliasing_sink_page)) {
+			err = -ENOMEM;
+			goto err_unmap_attachment;
+		}
+
+		pad_phys = page_to_phys(kctx->aliasing_sink_page);
+		while (count < reg->nr_pages) {
+			*pa++ = pad_phys;
+			count++;
+		}
+
+		count = real_pages;
 	}
 
 	/* Update nents as we now have pages to map */
-	alloc->nents = count;
+	alloc->nents = reg->nr_pages;
 
 	err = kbase_mmu_insert_pages(kctx, reg->start_pfn,
 			kbase_get_gpu_phy_pages(reg),
-			kbase_reg_current_backed_size(reg),
+			count,
 			reg->flags | KBASE_REG_GPU_WR | KBASE_REG_GPU_RD);
+	if (err)
+		goto err_unmap_attachment;
 
-out:
-	if (err) {
-		dma_buf_unmap_attachment(alloc->imported.umm.dma_attachment,
-				alloc->imported.umm.sgt, DMA_BIDIRECTIONAL);
-		alloc->imported.umm.sgt = NULL;
+	if ((reg->flags & KBASE_REG_IMPORT_PAD) && count < reg->nr_pages) {
+		err = kbase_mmu_insert_single_page(kctx,
+				reg->start_pfn + count,
+				page_to_phys(kctx->aliasing_sink_page),
+				reg->nr_pages - count,
+				(reg->flags | KBASE_REG_GPU_RD) &
+				~KBASE_REG_GPU_WR);
+		if (err)
+			goto err_teardown_orig_pages;
 	}
+
+	return 0;
+
+err_teardown_orig_pages:
+	kbase_mmu_teardown_pages(kctx, reg->start_pfn, count);
+err_unmap_attachment:
+	dma_buf_unmap_attachment(alloc->imported.umm.dma_attachment,
+			alloc->imported.umm.sgt, DMA_BIDIRECTIONAL);
+	alloc->imported.umm.sgt = NULL;
+	alloc->nents = 0;
 
 	return err;
 }

@@ -59,7 +59,6 @@ static int rockchip_fbdev_check_var(struct fb_var_screeninfo *var,
 				    struct fb_info *info)
 {
 	u64 requested_size = 0;
-	bool reject_noop = false;
 	int ret = 0;
 
 	if (var->pixclock)
@@ -85,17 +84,6 @@ static int rockchip_fbdev_check_var(struct fb_var_screeninfo *var,
 	requested_size = (u64)info->fix.line_length * var->yres_virtual;
 	if (requested_size > info->fix.smem_len)
 		ret = -EINVAL;
-
-    if (!ret &&
-    	    var->xres == info->var.xres &&
-    	    var->yres == info->var.yres &&
-    	    var->xres_virtual == info->var.xres_virtual &&
-    	    var->yres_virtual == info->var.yres_virtual &&
-    	    var->xoffset == info->var.xoffset &&
-    	    var->yoffset == info->var.yoffset) {
-    		reject_noop = true;
-    		ret = -EINVAL;
-    	}
 
 out:
 	pr_info("rockchipdrmfb: check_var %ux%u virt=%ux%u offs=%u,%u bpp=%u line=%u req=%llu smem=%u ret=%d\n",
@@ -149,6 +137,11 @@ static int rockchip_fbdev_ioctl(struct fb_info *info, unsigned int cmd,
 	if (cmd == FBIOGET_DMABUF) {
 		if (READ_ONCE(rockchip_fbdev_legacy_phys_ioctl)) {
 			__u64 phys;
+
+			if (!info->fix.smem_start) {
+				pr_info("rockchipdrmfb: FBIOGET_PHYS no physical framebuffer memory\n");
+				return -ENODEV;
+			}
 
 			if (info->var.xoffset || info->var.yoffset) {
 				struct fb_var_screeninfo var = info->var;

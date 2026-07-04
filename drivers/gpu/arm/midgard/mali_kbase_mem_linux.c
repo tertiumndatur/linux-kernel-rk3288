@@ -1130,7 +1130,7 @@ static struct kbase_va_region *kbase_mem_from_phys_fb(
 	unsigned int seq;
 	unsigned int i;
 
-	if (!PAGE_ALIGNED(phys))
+	if (!phys || !PAGE_ALIGNED(phys))
 		return NULL;
 
 	if (raw_fb_import_kctx != kctx) {
@@ -1262,7 +1262,8 @@ out_detach:
 	return is_fb;
 }
 
-static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, int fd, u64 *va_pages, u64 *flags)
+static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx,
+		int fd, u64 *va_pages, u64 *flags, u32 padding)
 {
 	struct kbase_va_region *reg;
 	struct dma_buf *dma_buf;
@@ -1274,8 +1275,10 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 
 	dma_buf = dma_buf_get(fd);
 	if (IS_ERR_OR_NULL(dma_buf)) {
-		if ((fd & (PAGE_SIZE - 1)) == 0)
-			return kbase_mem_from_phys_fb(kctx, (phys_addr_t)fd,
+		u32 phys = (u32)fd;
+
+		if (phys && ((phys & (PAGE_SIZE - 1)) == 0))
+			return kbase_mem_from_phys_fb(kctx, (phys_addr_t)phys,
 						      va_pages, flags);
 		goto no_buf;
 	}
@@ -1304,7 +1307,7 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 	if (!dma_attachment)
 		goto no_attachment;
 
-	*va_pages = PAGE_ALIGN(dma_buf->size) >> PAGE_SHIFT;
+	*va_pages = (PAGE_ALIGN(dma_buf->size) >> PAGE_SHIFT) + padding;
 	if (!*va_pages)
 		goto bad_size;
 
@@ -1356,6 +1359,9 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx, in
 
 	if (*flags & BASE_MEM_SECURE)
 		reg->flags |= KBASE_REG_SECURE;
+
+	if (padding)
+		reg->flags |= KBASE_REG_IMPORT_PAD;
 
 	/* no read or write permission given on import, only on run do we give the right permissions */
 
@@ -1714,7 +1720,7 @@ static int kbase_check_buffer_cache_alignment(struct kbase_context *kctx,
 }
 
 int kbase_mem_import(struct kbase_context *kctx, enum base_mem_import_type type,
-		void __user *phandle, u64 *gpu_va, u64 *va_pages,
+		void __user *phandle, u32 padding, u64 *gpu_va, u64 *va_pages,
 		u64 *flags)
 {
 	struct kbase_va_region *reg;
@@ -1733,6 +1739,12 @@ int kbase_mem_import(struct kbase_context *kctx, enum base_mem_import_type type,
 		dev_warn(kctx->kbdev->dev,
 				"kbase_mem_import called with bad flags (%llx)",
 				(unsigned long long)*flags);
+		goto bad_flags;
+	}
+
+	if ((padding != 0) && (type != BASE_MEM_IMPORT_TYPE_UMM)) {
+		dev_warn(kctx->kbdev->dev,
+				"padding is only supported for UMM");
 		goto bad_flags;
 	}
 
@@ -1755,7 +1767,8 @@ int kbase_mem_import(struct kbase_context *kctx, enum base_mem_import_type type,
 		if (get_user(fd, (int __user *)phandle))
 			reg = NULL;
 		else
-			reg = kbase_mem_from_umm(kctx, fd, va_pages, flags);
+			reg = kbase_mem_from_umm(kctx, fd, va_pages, flags,
+					padding);
 	}
 	break;
 #endif /* CONFIG_DMA_SHARED_BUFFER */
