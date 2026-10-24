@@ -70,10 +70,8 @@ struct kbase_cpu_mapping {
 	struct   kbase_mem_phy_alloc *alloc;
 	struct   kbase_context *kctx;
 	struct   kbase_va_region *region;
-	pgoff_t  page_off;
+	bool     free_on_close;
 	int      count;
-	unsigned long vm_start;
-	unsigned long vm_end;
 };
 
 enum kbase_memory_type {
@@ -722,7 +720,7 @@ void kbase_mmu_interrupt(struct kbase_device *kbdev, u32 irq_stat);
  */
 void *kbase_mmu_dump(struct kbase_context *kctx, int nr_pages);
 
-int kbase_sync_now(struct kbase_context *kctx, struct base_syncset *syncset);
+int kbase_sync_now(struct kbase_context *kctx, struct basep_syncset *sset);
 void kbase_sync_single(struct kbase_context *kctx, phys_addr_t cpu_pa,
 		phys_addr_t gpu_pa, off_t offset, size_t size,
 		enum kbase_sync_type sync_fn);
@@ -781,15 +779,10 @@ static inline void kbase_process_page_usage_dec(struct kbase_context *kctx, int 
  * @brief Find the offset of the CPU mapping of a memory allocation containing
  *        a given address range
  *
- * Searches for a CPU mapping of any part of the region starting at @p gpu_addr
- * that fully encloses the CPU virtual address range specified by @p uaddr and
- * @p size. Returns a failure indication if only part of the address range lies
- * within a CPU mapping, or the address range lies within a CPU mapping of a
- * different region.
+ * Finds the Mali VMA containing @p uaddr and validates the requested range
+ * against its allocation. The GPU address in the ioctl is not used.
  *
  * @param[in,out] kctx      The kernel base context used for the allocation.
- * @param[in]     gpu_addr  GPU address of the start of the allocated region
- *                          within which to search.
  * @param[in]     uaddr     Start of the CPU virtual address range.
  * @param[in]     size      Size of the CPU virtual address range (in bytes).
  * @param[out]    offset    The offset from the start of the allocation to the
@@ -799,7 +792,6 @@ static inline void kbase_process_page_usage_dec(struct kbase_context *kctx, int 
  *         otherwise.
  */
 int kbasep_find_enclosing_cpu_mapping_offset(struct kbase_context *kctx,
-							u64 gpu_addr,
 							unsigned long uaddr,
 							size_t size,
 							u64 *offset);

@@ -1852,6 +1852,11 @@ int kbase_jd_init(struct kbase_context *kctx)
 		kctx->jctx.atoms[i].event_code = BASE_JD_EVENT_JOB_INVALID;
 		kctx->jctx.atoms[i].status = KBASE_JD_ATOM_STATE_UNUSED;
 
+#if defined(CONFIG_SYNC_FILE) && !defined(CONFIG_SYNC)
+		kctx->jctx.atoms[i].explicit_fence_context =
+			dma_fence_context_alloc(1);
+		kctx->jctx.atoms[i].explicit_fence_seqno = 0;
+#endif
 #ifdef CONFIG_MALI_DMA_FENCE
 		kctx->jctx.atoms[i].dma_fence.context = fence_context_alloc(1);
 		atomic_set(&kctx->jctx.atoms[i].dma_fence.seqno, 0);

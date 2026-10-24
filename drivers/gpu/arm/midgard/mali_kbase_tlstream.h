@@ -137,6 +137,8 @@ void __kbase_tlstream_tl_attrib_atom_config(
 void __kbase_tlstream_tl_attrib_atom_priority(void *atom, u32 prio);
 void __kbase_tlstream_tl_attrib_atom_state(void *atom, u32 state);
 void __kbase_tlstream_tl_attrib_atom_priority_change(void *atom);
+void __kbase_tlstream_tl_attrib_atom_jit(
+		void *atom, u64 edit_addr, u64 new_addr);
 void __kbase_tlstream_tl_attrib_as_config(
 		void *as, u64 transtab, u64 memattr, u64 transcfg);
 void __kbase_tlstream_tl_event_atom_softstop_ex(void *atom);
@@ -164,6 +166,14 @@ extern atomic_t kbase_tlstream_enabled;
 		int enabled = atomic_read(&kbase_tlstream_enabled);     \
 		if (enabled & BASE_TLSTREAM_ENABLE_LATENCY_TRACEPOINTS) \
 			__kbase_tlstream_##trace_name(__VA_ARGS__);     \
+	} while (0)
+
+#define kbase_tlstream_tl_attrib_atom_jit(atom, edit_addr, new_addr) \
+	do { \
+		if (atomic_read(&kbase_tlstream_enabled) & \
+		    BASE_TLSTREAM_JOB_DUMPING_ENABLED) \
+			__kbase_tlstream_tl_attrib_atom_jit( \
+				atom, edit_addr, new_addr); \
 	} while (0)
 
 /*****************************************************************************/

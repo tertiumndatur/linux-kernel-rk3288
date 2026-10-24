@@ -939,54 +939,66 @@ int kbase_gpu_munmap(struct kbase_context *kctx, struct kbase_va_region *reg)
 	return err;
 }
 
-static struct kbase_cpu_mapping *kbasep_find_enclosing_cpu_mapping_of_region(const struct kbase_va_region *reg, unsigned long uaddr, size_t size)
+static struct kbase_cpu_mapping *kbasep_find_enclosing_cpu_mapping(
+		struct kbase_context *kctx,
+		unsigned long uaddr, size_t size, u64 *offset)
 {
+	struct vm_area_struct *vma;
 	struct kbase_cpu_mapping *map;
-	struct list_head *pos;
+	unsigned long vm_pgoff_in_region;
+	unsigned long vm_off_in_region;
+	unsigned long map_start;
+	size_t map_size;
 
-	KBASE_DEBUG_ASSERT(NULL != reg);
-	KBASE_DEBUG_ASSERT(reg->cpu_alloc);
+	lockdep_assert_held(&current->mm->mmap_lock);
 
 	if ((uintptr_t) uaddr + size < (uintptr_t) uaddr) /* overflow check */
 		return NULL;
 
-	list_for_each(pos, &reg->cpu_alloc->mappings) {
-		map = list_entry(pos, struct kbase_cpu_mapping, mappings_list);
-		if (map->vm_start <= uaddr && map->vm_end >= uaddr + size)
-			return map;
-	}
+	vma = find_vma_intersection(current->mm, uaddr, uaddr+size);
 
-	return NULL;
+	if (!vma || vma->vm_start > uaddr)
+		return NULL;
+	if (vma->vm_ops != &kbase_vm_ops)
+		/* Not ours! */
+		return NULL;
+
+	map = vma->vm_private_data;
+
+	if (map->kctx != kctx)
+		/* Not from this context! */
+		return NULL;
+
+	vm_pgoff_in_region = vma->vm_pgoff - map->region->start_pfn;
+	vm_off_in_region = vm_pgoff_in_region << PAGE_SHIFT;
+	map_start = vma->vm_start - vm_off_in_region;
+	map_size = map->region->nr_pages << PAGE_SHIFT;
+
+	if ((uaddr + size) > (map_start + map_size))
+		/* Not within the CPU mapping */
+		return NULL;
+
+	*offset = (uaddr - vma->vm_start) + vm_off_in_region;
+
+	return map;
 }
 
-KBASE_EXPORT_TEST_API(kbasep_find_enclosing_cpu_mapping_of_region);
-
 int kbasep_find_enclosing_cpu_mapping_offset(
-	struct kbase_context *kctx, u64 gpu_addr,
-	unsigned long uaddr, size_t size, u64 * offset)
+		struct kbase_context *kctx,
+		unsigned long uaddr, size_t size, u64 *offset)
 {
-	struct kbase_cpu_mapping *map = NULL;
-	const struct kbase_va_region *reg;
-	int err = -EINVAL;
+	struct kbase_cpu_mapping *map;
 
-	KBASE_DEBUG_ASSERT(kctx != NULL);
+	kbase_os_mem_map_lock(kctx);
 
-	kbase_gpu_vm_lock(kctx);
+	map = kbasep_find_enclosing_cpu_mapping(kctx, uaddr, size, offset);
 
-	reg = kbase_region_tracker_find_region_enclosing_address(kctx, gpu_addr);
-	if (reg && !(reg->flags & KBASE_REG_FREE)) {
-		map = kbasep_find_enclosing_cpu_mapping_of_region(reg, uaddr,
-				size);
-		if (map) {
-			*offset = (uaddr - PTR_TO_U64(map->vm_start)) +
-						 (map->page_off << PAGE_SHIFT);
-			err = 0;
-		}
-	}
+	kbase_os_mem_map_unlock(kctx);
 
-	kbase_gpu_vm_unlock(kctx);
+	if (!map)
+		return -EINVAL;
 
-	return err;
+	return 0;
 }
 
 KBASE_EXPORT_TEST_API(kbasep_find_enclosing_cpu_mapping_offset);
@@ -1043,10 +1055,9 @@ void kbase_sync_single(struct kbase_context *kctx,
 }
 
 static int kbase_do_syncset(struct kbase_context *kctx,
-		struct base_syncset *set, enum kbase_sync_type sync_fn)
+		struct basep_syncset *sset, enum kbase_sync_type sync_fn)
 {
 	int err = 0;
-	struct basep_syncset *sset = &set->basep_sset;
 	struct kbase_va_region *reg;
 	struct kbase_cpu_mapping *map;
 	unsigned long start;
@@ -1055,7 +1066,7 @@ static int kbase_do_syncset(struct kbase_context *kctx,
 	phys_addr_t *gpu_pa;
 	u64 page_off, page_count;
 	u64 i;
-	off_t offset;
+	u64 offset;
 
 	kbase_os_mem_map_lock(kctx);
 	kbase_gpu_vm_lock(kctx);
@@ -1076,7 +1087,7 @@ static int kbase_do_syncset(struct kbase_context *kctx,
 	start = (uintptr_t)sset->user_addr;
 	size = (size_t)sset->size;
 
-	map = kbasep_find_enclosing_cpu_mapping_of_region(reg, start, size);
+	map = kbasep_find_enclosing_cpu_mapping(kctx, start, size, &offset);
 	if (!map) {
 		dev_warn(kctx->kbdev->dev, "Can't find CPU mapping 0x%016lX for VA 0x%016llX",
 				start, sset->mem_handle.basep.handle);
@@ -1084,11 +1095,18 @@ static int kbase_do_syncset(struct kbase_context *kctx,
 		goto out_unlock;
 	}
 
-	offset = start & (PAGE_SIZE - 1);
-	page_off = map->page_off + ((start - map->vm_start) >> PAGE_SHIFT);
+	page_off = offset >> PAGE_SHIFT;
+	offset &= ~PAGE_MASK;
 	page_count = (size + offset + (PAGE_SIZE - 1)) >> PAGE_SHIFT;
 	cpu_pa = kbase_get_cpu_phy_pages(reg);
 	gpu_pa = kbase_get_gpu_phy_pages(reg);
+
+	if (page_off > reg->nr_pages ||
+			page_off + page_count > reg->nr_pages) {
+		/* Sync overflows the region */
+		err = -EINVAL;
+		goto out_unlock;
+	}
 
 	/* Sync first page */
 	if (cpu_pa[page_off]) {
@@ -1123,23 +1141,26 @@ out_unlock:
 	return err;
 }
 
-int kbase_sync_now(struct kbase_context *kctx, struct base_syncset *syncset)
+int kbase_sync_now(struct kbase_context *kctx, struct basep_syncset *sset)
 {
 	int err = -EINVAL;
-	struct basep_syncset *sset;
 
-	KBASE_DEBUG_ASSERT(NULL != kctx);
-	KBASE_DEBUG_ASSERT(NULL != syncset);
+	KBASE_DEBUG_ASSERT(kctx != NULL);
+	KBASE_DEBUG_ASSERT(sset != NULL);
 
-	sset = &syncset->basep_sset;
+	if (sset->mem_handle.basep.handle & ~PAGE_MASK) {
+		dev_warn(kctx->kbdev->dev,
+				"mem_handle: passed parameter is invalid");
+		return -EINVAL;
+	}
 
 	switch (sset->type) {
 	case BASE_SYNCSET_OP_MSYNC:
-		err = kbase_do_syncset(kctx, syncset, KBASE_SYNC_TO_DEVICE);
+		err = kbase_do_syncset(kctx, sset, KBASE_SYNC_TO_DEVICE);
 		break;
 
 	case BASE_SYNCSET_OP_CSYNC:
-		err = kbase_do_syncset(kctx, syncset, KBASE_SYNC_TO_CPU);
+		err = kbase_do_syncset(kctx, sset, KBASE_SYNC_TO_CPU);
 		break;
 
 	default:
@@ -1209,6 +1230,9 @@ int kbase_mem_free(struct kbase_context *kctx, u64 gpu_addr)
 	struct kbase_va_region *reg;
 
 	KBASE_DEBUG_ASSERT(kctx != NULL);
+
+	if ((gpu_addr & ~PAGE_MASK) && gpu_addr >= PAGE_SIZE)
+		return -EINVAL;
 
 	if (0 == gpu_addr) {
 		dev_warn(kctx->kbdev->dev, "gpu_addr 0 is reserved for the ringbuffer and it's an error to try to free it using kbase_mem_free\n");
@@ -1701,7 +1725,7 @@ static int kbase_jit_debugfs_count_get(struct kbase_jit_debugfs_data *data)
 	struct kbase_context *kctx = data->kctx;
 	struct list_head *tmp;
 
-	mutex_lock(&kctx->jit_lock);
+	mutex_lock(&kctx->evict_lock);
 	list_for_each(tmp, &kctx->jit_active_head) {
 		data->active_value++;
 	}
@@ -1713,7 +1737,7 @@ static int kbase_jit_debugfs_count_get(struct kbase_jit_debugfs_data *data)
 	list_for_each(tmp, &kctx->jit_destroy_head) {
 		data->destroy_value++;
 	}
-	mutex_unlock(&kctx->jit_lock);
+	mutex_unlock(&kctx->evict_lock);
 
 	return 0;
 }
@@ -1725,7 +1749,7 @@ static int kbase_jit_debugfs_vm_get(struct kbase_jit_debugfs_data *data)
 	struct kbase_context *kctx = data->kctx;
 	struct kbase_va_region *reg;
 
-	mutex_lock(&kctx->jit_lock);
+	mutex_lock(&kctx->evict_lock);
 	list_for_each_entry(reg, &kctx->jit_active_head, jit_node) {
 		data->active_value += reg->nr_pages;
 	}
@@ -1737,7 +1761,7 @@ static int kbase_jit_debugfs_vm_get(struct kbase_jit_debugfs_data *data)
 	list_for_each_entry(reg, &kctx->jit_destroy_head, jit_node) {
 		data->destroy_value += reg->nr_pages;
 	}
-	mutex_unlock(&kctx->jit_lock);
+	mutex_unlock(&kctx->evict_lock);
 
 	return 0;
 }
@@ -1749,7 +1773,7 @@ static int kbase_jit_debugfs_phys_get(struct kbase_jit_debugfs_data *data)
 	struct kbase_context *kctx = data->kctx;
 	struct kbase_va_region *reg;
 
-	mutex_lock(&kctx->jit_lock);
+	mutex_lock(&kctx->evict_lock);
 	list_for_each_entry(reg, &kctx->jit_active_head, jit_node) {
 		data->active_value += reg->gpu_alloc->nents;
 	}
@@ -1761,7 +1785,7 @@ static int kbase_jit_debugfs_phys_get(struct kbase_jit_debugfs_data *data)
 	list_for_each_entry(reg, &kctx->jit_destroy_head, jit_node) {
 		data->destroy_value += reg->gpu_alloc->nents;
 	}
-	mutex_unlock(&kctx->jit_lock);
+	mutex_unlock(&kctx->evict_lock);
 
 	return 0;
 }
@@ -1804,7 +1828,7 @@ static void kbase_jit_destroy_worker(struct work_struct *work)
 
 	kctx = container_of(work, struct kbase_context, jit_work);
 	do {
-		mutex_lock(&kctx->jit_lock);
+		mutex_lock(&kctx->evict_lock);
 		if (list_empty(&kctx->jit_destroy_head))
 			reg = NULL;
 		else
@@ -1813,13 +1837,13 @@ static void kbase_jit_destroy_worker(struct work_struct *work)
 
 		if (reg) {
 			list_del(&reg->jit_node);
-			mutex_unlock(&kctx->jit_lock);
+			mutex_unlock(&kctx->evict_lock);
 
 			kbase_gpu_vm_lock(kctx);
 			kbase_mem_free_region(kctx, reg);
 			kbase_gpu_vm_unlock(kctx);
 		} else
-			mutex_unlock(&kctx->jit_lock);
+			mutex_unlock(&kctx->evict_lock);
 	} while (reg);
 }
 
@@ -1828,8 +1852,9 @@ int kbase_jit_init(struct kbase_context *kctx)
 	INIT_LIST_HEAD(&kctx->jit_active_head);
 	INIT_LIST_HEAD(&kctx->jit_pool_head);
 	INIT_LIST_HEAD(&kctx->jit_destroy_head);
-	mutex_init(&kctx->jit_lock);
 	INIT_WORK(&kctx->jit_work, kbase_jit_destroy_worker);
+	INIT_LIST_HEAD(&kctx->jit_atoms_head);
+	INIT_LIST_HEAD(&kctx->jit_pending_alloc);
 
 	return 0;
 }
@@ -1844,7 +1869,7 @@ struct kbase_va_region *kbase_jit_allocate(struct kbase_context *kctx,
 
 	int ret;
 
-	mutex_lock(&kctx->jit_lock);
+	mutex_lock(&kctx->evict_lock);
 	/*
 	 * Scan the pool for an existing allocation which meets our
 	 * requirements and remove it.
@@ -1883,9 +1908,10 @@ struct kbase_va_region *kbase_jit_allocate(struct kbase_context *kctx,
 		 */
 		list_del_init(&reg->jit_node);
 		list_add(&reg->jit_node, &kctx->jit_active_head);
+		list_del_init(&reg->gpu_alloc->evict_node);
 
 		/* Release the jit lock before modifying the allocation */
-		mutex_unlock(&kctx->jit_lock);
+		mutex_unlock(&kctx->evict_lock);
 
 		kbase_gpu_vm_lock(kctx);
 
@@ -1931,16 +1957,16 @@ struct kbase_va_region *kbase_jit_allocate(struct kbase_context *kctx,
 		u64 gpu_addr;
 		u16 alignment;
 
-		mutex_unlock(&kctx->jit_lock);
+		mutex_unlock(&kctx->evict_lock);
 
 		reg = kbase_mem_alloc(kctx, info->va_pages, info->commit_pages,
 				info->extent, &flags, &gpu_addr, &alignment);
 		if (!reg)
 			goto out_unlocked;
 
-		mutex_lock(&kctx->jit_lock);
+		mutex_lock(&kctx->evict_lock);
 		list_add(&reg->jit_node, &kctx->jit_active_head);
-		mutex_unlock(&kctx->jit_lock);
+		mutex_unlock(&kctx->evict_lock);
 	}
 
 	return reg;
@@ -1952,10 +1978,10 @@ update_failed:
 	 * the allocation to the pool and return the function with failure.
 	 */
 	kbase_gpu_vm_unlock(kctx);
-	mutex_lock(&kctx->jit_lock);
+	mutex_lock(&kctx->evict_lock);
 	list_del_init(&reg->jit_node);
 	list_add(&reg->jit_node, &kctx->jit_pool_head);
-	mutex_unlock(&kctx->jit_lock);
+	mutex_unlock(&kctx->evict_lock);
 out_unlocked:
 	return NULL;
 }
@@ -1963,29 +1989,21 @@ out_unlocked:
 void kbase_jit_free(struct kbase_context *kctx, struct kbase_va_region *reg)
 {
 	/* The physical backing of memory in the pool is always reclaimable */
-	#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
-	down_read(&kctx->process_mm->mmap_lock);
-	#else
-	down_read(&kctx->process_mm->mmap_sem);
-	#endif
 	kbase_gpu_vm_lock(kctx);
 	kbase_mem_evictable_make(reg->gpu_alloc);
 	kbase_gpu_vm_unlock(kctx);
-	#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
-	up_read(&kctx->process_mm->mmap_lock);
-	#else
-	up_read(&kctx->process_mm->mmap_sem);
-	#endif
 
-	mutex_lock(&kctx->jit_lock);
+	mutex_lock(&kctx->evict_lock);
 	list_del_init(&reg->jit_node);
 	list_add(&reg->jit_node, &kctx->jit_pool_head);
-	mutex_unlock(&kctx->jit_lock);
+	mutex_unlock(&kctx->evict_lock);
 }
 
 void kbase_jit_backing_lost(struct kbase_va_region *reg)
 {
 	struct kbase_context *kctx = reg->kctx;
+
+	lockdep_assert_held(&kctx->evict_lock);
 
 	/*
 	 * JIT allocations will always be on a list, if the region
@@ -1999,10 +2017,8 @@ void kbase_jit_backing_lost(struct kbase_va_region *reg)
 	 * to take now, so move the allocation to the free list and kick
 	 * the worker which will do the freeing.
 	 */
-	mutex_lock(&kctx->jit_lock);
 	list_del_init(&reg->jit_node);
 	list_add(&reg->jit_node, &kctx->jit_destroy_head);
-	mutex_unlock(&kctx->jit_lock);
 
 	schedule_work(&kctx->jit_work);
 }
@@ -2014,13 +2030,13 @@ bool kbase_jit_evict(struct kbase_context *kctx)
 	lockdep_assert_held(&kctx->reg_lock);
 
 	/* Free the oldest allocation from the pool */
-	mutex_lock(&kctx->jit_lock);
+	mutex_lock(&kctx->evict_lock);
 	if (!list_empty(&kctx->jit_pool_head)) {
 		reg = list_entry(kctx->jit_pool_head.prev,
 				struct kbase_va_region, jit_node);
 		list_del(&reg->jit_node);
 	}
-	mutex_unlock(&kctx->jit_lock);
+	mutex_unlock(&kctx->evict_lock);
 
 	if (reg)
 		kbase_mem_free_region(kctx, reg);
@@ -2041,12 +2057,15 @@ void kbase_jit_term(struct kbase_context *kctx)
 	cancel_work_sync(&kctx->jit_work);
 
 	kbase_gpu_vm_lock(kctx);
+	mutex_lock(&kctx->evict_lock);
 	/* Free all allocations from the pool */
 	while (!list_empty(&kctx->jit_pool_head)) {
 		walker = list_first_entry(&kctx->jit_pool_head,
 				struct kbase_va_region, jit_node);
 		list_del(&walker->jit_node);
+		mutex_unlock(&kctx->evict_lock);
 		kbase_mem_free_region(kctx, walker);
+		mutex_lock(&kctx->evict_lock);
 	}
 
 	/* Free all allocations from active list */
@@ -2054,8 +2073,11 @@ void kbase_jit_term(struct kbase_context *kctx)
 		walker = list_first_entry(&kctx->jit_active_head,
 				struct kbase_va_region, jit_node);
 		list_del(&walker->jit_node);
+		mutex_unlock(&kctx->evict_lock);
 		kbase_mem_free_region(kctx, walker);
+		mutex_lock(&kctx->evict_lock);
 	}
+	mutex_unlock(&kctx->evict_lock);
 	kbase_gpu_vm_unlock(kctx);
 }
 

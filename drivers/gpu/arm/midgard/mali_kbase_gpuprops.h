@@ -48,6 +48,7 @@ void kbase_gpuprops_set(struct kbase_device *kbdev);
  * kbase_hw_set_features_mask().
  */
 void kbase_gpuprops_set_features(struct kbase_device *kbdev);
+int kbase_gpuprops_populate_user_buffer(struct kbase_device *kbdev);
 
 /**
  * @brief Provide GPU properties to userside through UKU call.

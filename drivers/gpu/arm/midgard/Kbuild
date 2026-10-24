@@ -203,6 +203,7 @@ obj-$(CONFIG_MALI_MIDGARD) += mali_kbase.o
 mali_kbase-y := $(SRC:.c=.o)
 
 mali_kbase-$(CONFIG_MALI_DMA_FENCE) += mali_kbase_dma_fence.o
+mali_kbase-$(CONFIG_SYNC_FILE) += mali_kbase_sync_file.o
 
 MALI_BACKEND_PATH ?= backend
 CONFIG_MALI_BACKEND ?= gpu

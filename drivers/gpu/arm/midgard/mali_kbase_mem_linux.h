@@ -25,6 +25,8 @@
 #ifndef _KBASE_MEM_LINUX_H_
 #define _KBASE_MEM_LINUX_H_
 
+extern const struct vm_operations_struct kbase_vm_ops;
+
 /** A HWC dump mapping */
 struct kbase_hwc_dma_mapping {
 	void       *cpu_va;
@@ -39,7 +41,7 @@ int kbase_mem_import(struct kbase_context *kctx, enum base_mem_import_type type,
 		u64 *flags);
 u64 kbase_mem_alias(struct kbase_context *kctx, u64 *flags, u64 stride, u64 nents, struct base_mem_aliasing_info *ai, u64 *num_pages);
 int kbase_mem_flags_change(struct kbase_context *kctx, u64 gpu_addr, unsigned int flags, unsigned int mask);
-int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages, enum base_backing_threshold_status *failure_reason);
+int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages);
 int kbase_mmap(struct file *file, struct vm_area_struct *vma);
 
 /**

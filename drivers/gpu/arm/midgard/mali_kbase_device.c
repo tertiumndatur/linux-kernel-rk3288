@@ -284,6 +284,7 @@ void kbase_device_term(struct kbase_device *kbdev)
 
 void kbase_device_free(struct kbase_device *kbdev)
 {
+	kfree(kbdev->gpu_props.prop_buffer);
 	kfree(kbdev);
 }
 

@@ -17,6 +17,7 @@
 struct rockchip_gem_object {
 	struct drm_gem_object base;
 	unsigned int flags;
+	struct cma *cma;
 
 	void *kvaddr;
 	dma_addr_t dma_addr;
@@ -50,9 +51,7 @@ struct rockchip_gem_object *
 	rockchip_gem_create_object(struct drm_device *drm, unsigned int size,
 				   bool alloc_kmap);
 struct rockchip_gem_object *
-	rockchip_gem_create_reserved_object(struct drm_device *drm,
-					    phys_addr_t phys, size_t size,
-					    bool alloc_kmap);
+	rockchip_gem_create_framebuffer(struct drm_device *drm, unsigned int size);
 
 void rockchip_gem_free_object(struct drm_gem_object *obj);
 

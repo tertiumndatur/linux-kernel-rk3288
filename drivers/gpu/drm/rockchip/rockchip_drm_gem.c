@@ -4,8 +4,10 @@
  * Author:Mark Yao <mark.yao@rock-chips.com>
  */
 
+#include <linux/cma.h>
 #include <linux/dma-buf.h>
 #include <linux/iommu.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/scatterlist.h>
 #include <linux/vmalloc.h>
 
@@ -218,6 +220,11 @@ static void rockchip_gem_free_reserved(struct rockchip_gem_object *rk_obj)
 			sg_free_table(rk_obj->sgt);
 			kfree(rk_obj->sgt);
 		}
+#ifdef CONFIG_CMA
+		if (rk_obj->cma)
+			cma_release(rk_obj->cma, rk_obj->pages[0],
+				    rk_obj->num_pages);
+#endif
 		kfree(rk_obj->pages);
 	}
 }
@@ -371,7 +378,8 @@ err_free_rk_obj:
 	return ERR_PTR(ret);
 }
 
-struct rockchip_gem_object *
+#ifdef CONFIG_CMA
+static struct rockchip_gem_object *
 rockchip_gem_create_reserved_object(struct drm_device *drm, phys_addr_t phys,
 				    size_t size, bool alloc_kmap)
 {
@@ -446,6 +454,55 @@ err_free_pages:
 err_free_rk_obj:
 	rockchip_gem_release_object(rk_obj);
 	return ERR_PTR(ret);
+}
+#endif
+
+struct rockchip_gem_object *
+rockchip_gem_create_framebuffer(struct drm_device *drm, unsigned int size)
+{
+#ifdef CONFIG_CMA
+	struct device_node *node;
+	struct reserved_mem *rmem;
+	struct rockchip_gem_object *rk_obj;
+	struct page *pages;
+	unsigned long num_pages;
+	phys_addr_t phys;
+
+	node = of_parse_phandle(drm->dev->of_node, "memory-region", 0);
+	if (!node)
+		goto alloc_normal;
+
+	if (!of_device_is_compatible(node, "rockchip,framebuffer-memory")) {
+		of_node_put(node);
+		goto alloc_normal;
+	}
+
+	rmem = of_reserved_mem_lookup(node);
+	of_node_put(node);
+	if (!rmem || !rmem->priv || rmem->size < size)
+		goto alloc_normal;
+
+	/* The vendor framebuffer owns the whole CMA area, including padding. */
+	num_pages = PFN_UP(rmem->size);
+	pages = cma_alloc(rmem->priv, num_pages, 1, false);
+	if (!pages)
+		goto alloc_normal;
+
+	phys = page_to_phys(pages);
+	rk_obj = rockchip_gem_create_reserved_object(drm, phys, rmem->size, true);
+	if (IS_ERR(rk_obj)) {
+		cma_release(rmem->priv, pages, num_pages);
+		return rk_obj;
+	}
+
+	rk_obj->cma = rmem->priv;
+	DRM_INFO("fbdev CMA allocation phys=%pa size=%zu pages=%lu\n",
+		 &phys, rk_obj->base.size, num_pages);
+	return rk_obj;
+
+alloc_normal:
+#endif
+	return rockchip_gem_create_object(drm, size, true);
 }
 
 /*

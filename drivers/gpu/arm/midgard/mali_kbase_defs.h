@@ -53,6 +53,8 @@
 
 #ifdef CONFIG_SYNC
 #include "sync.h"
+#elif defined(CONFIG_SYNC_FILE)
+#include <linux/dma-fence.h>
 #endif				/* CONFIG_SYNC */
 
 #include "mali_kbase_dma_fence.h"
@@ -434,6 +436,12 @@ struct kbase_jd_atom {
 #ifdef CONFIG_SYNC
 	struct sync_fence *fence;
 	struct sync_fence_waiter sync_waiter;
+#elif defined(CONFIG_SYNC_FILE)
+	struct dma_fence *explicit_fence_in;
+	struct dma_fence *explicit_fence_out;
+	struct dma_fence_cb explicit_fence_cb;
+	u64 explicit_fence_context;
+	u32 explicit_fence_seqno;
 #endif				/* CONFIG_SYNC */
 #ifdef CONFIG_MALI_DMA_FENCE
 	struct {
@@ -549,6 +557,9 @@ struct kbase_jd_atom {
 	 *  2. List of waiting soft jobs.
 	 */
 	struct list_head queue;
+	/* JIT jobs in submission order, protected by jctx.lock. */
+	struct list_head jit_node;
+	bool jit_blocked;
 
 	struct kbase_va_region *jit_addr_reg;
 
@@ -1435,8 +1446,9 @@ struct kbase_context {
 	struct list_head jit_active_head;
 	struct list_head jit_pool_head;
 	struct list_head jit_destroy_head;
-	struct mutex jit_lock;
 	struct work_struct jit_work;
+	struct list_head jit_atoms_head;
+	struct list_head jit_pending_alloc;
 
 	/* External sticky resource management */
 	struct list_head ext_res_meta_head;

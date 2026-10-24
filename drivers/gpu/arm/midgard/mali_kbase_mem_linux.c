@@ -65,7 +65,6 @@
 #endif
 
 static int kbase_tracking_page_setup(struct kbase_context *kctx, struct vm_area_struct *vma);
-static const struct vm_operations_struct kbase_vm_ops;
 
 /**
  * kbase_mem_shrink_cpu_mapping - Shrink the CPU mapping(s) of an allocation
@@ -74,14 +73,12 @@ static const struct vm_operations_struct kbase_vm_ops;
  * @new_pages: The number of pages after the shrink
  * @old_pages: The number of pages before the shrink
  *
- * Return: 0 on success, -errno on error.
- *
  * Shrink (or completely remove) all CPU mappings which reference the shrunk
  * part of the allocation.
  *
- * Note: Caller must be holding the processes mmap_sem lock.
+ * File-offset invalidation also works from the JIT completion workqueue.
  */
-static int kbase_mem_shrink_cpu_mapping(struct kbase_context *kctx,
+static void kbase_mem_shrink_cpu_mapping(struct kbase_context *kctx,
 		struct kbase_va_region *reg,
 		u64 new_pages, u64 old_pages);
 
@@ -344,6 +341,9 @@ int kbase_mem_query(struct kbase_context *kctx, u64 gpu_addr, int query, u64 * c
 
 	KBASE_DEBUG_ASSERT(kctx);
 	KBASE_DEBUG_ASSERT(out);
+
+	if (gpu_addr & ~PAGE_MASK)
+		return -EINVAL;
 
 	kbase_gpu_vm_lock(kctx);
 
@@ -723,21 +723,14 @@ void kbase_mem_evictable_unmark_reclaim(struct kbase_mem_phy_alloc *alloc)
 int kbase_mem_evictable_make(struct kbase_mem_phy_alloc *gpu_alloc)
 {
 	struct kbase_context *kctx = gpu_alloc->imported.kctx;
-	int err;
 
 	lockdep_assert_held(&kctx->reg_lock);
 
 	/* This alloction can't already be on a list. */
 	WARN_ON(!list_empty(&gpu_alloc->evict_node));
 
-	/*
-	 * Try to shrink the CPU mappings as required, if we fail then
-	 * fail the process of making this allocation evictable.
-	 */
-	err = kbase_mem_shrink_cpu_mapping(kctx, gpu_alloc->reg,
+	kbase_mem_shrink_cpu_mapping(kctx, gpu_alloc->reg,
 			0, gpu_alloc->nents);
-	if (err)
-		return -EINVAL;
 
 	/*
 	 * Add the allocation to the eviction list, after this point the shrink
@@ -811,6 +804,8 @@ int kbase_mem_flags_change(struct kbase_context *kctx, u64 gpu_addr, unsigned in
 	KBASE_DEBUG_ASSERT(kctx);
 
 	if (!gpu_addr)
+		return -EINVAL;
+	if ((gpu_addr & ~PAGE_MASK) && gpu_addr >= PAGE_SIZE)
 		return -EINVAL;
 
 	/* nuke other bits */
@@ -1490,6 +1485,16 @@ int kbase_mem_import(struct kbase_context *kctx, enum base_mem_import_type type,
 		goto bad_flags;
 	}
 
+	if ((*flags & BASE_MEM_COHERENT_SYSTEM_REQUIRED) &&
+	    !kbase_device_is_cpu_coherent(kctx->kbdev)) {
+		dev_warn(kctx->kbdev->dev,
+			 "%s required coherent mem when unavailable\n", __func__);
+		goto bad_flags;
+	}
+	if ((*flags & BASE_MEM_COHERENT_SYSTEM) &&
+	    !kbase_device_is_cpu_coherent(kctx->kbdev))
+		*flags &= ~BASE_MEM_COHERENT_SYSTEM;
+
 	if ((padding != 0) && (type != BASE_MEM_IMPORT_TYPE_UMM)) {
 		dev_warn(kctx->kbdev->dev,
 				"padding is only supported for UMM");
@@ -1617,47 +1622,6 @@ bad_flags:
 }
 
 
-static int zap_range_nolock(struct mm_struct *mm,
-		const struct vm_operations_struct *vm_ops,
-		unsigned long start, unsigned long end)
-{
-	struct vm_area_struct *vma;
-	int err = 0;
-
-	if (end < start)
-		return -EINVAL;
-
-	while (start < end) {
-		unsigned long local_start;
-		unsigned long local_end;
-
-		vma = find_vma_intersection(mm, start, end);
-		if (!vma)
-			break;
-
-		/* is it ours? */
-		if (vma->vm_ops != vm_ops)
-			goto try_next;
-
-		local_start = vma->vm_start;
-
-		if (start > local_start)
-			local_start = start;
-
-		local_end = vma->vm_end;
-
-		if (end < local_end)
-			local_end = end;
-
-		zap_vma_ptes(vma, local_start, local_end - local_start);
-
-try_next:
-		/* go to next vma, if any */
-		start = vma->vm_end;
-	}
-
-	return err;
-}
 
 int kbase_mem_grow_gpu_mapping(struct kbase_context *kctx,
 		struct kbase_va_region *reg,
@@ -1677,52 +1641,14 @@ int kbase_mem_grow_gpu_mapping(struct kbase_context *kctx,
 	return ret;
 }
 
-static int kbase_mem_shrink_cpu_mapping(struct kbase_context *kctx,
+static void kbase_mem_shrink_cpu_mapping(struct kbase_context *kctx,
 		struct kbase_va_region *reg,
 		u64 new_pages, u64 old_pages)
 {
-	struct kbase_mem_phy_alloc *cpu_alloc = reg->cpu_alloc;
-	struct kbase_cpu_mapping *mapping;
-	int err;
-
-	KBASE_MM_LOCK_ASSERT_HELD(kctx->process_mm);
-
-	list_for_each_entry(mapping, &cpu_alloc->mappings, mappings_list) {
-		unsigned long mapping_size;
-
-		mapping_size = (mapping->vm_end - mapping->vm_start)
-				>> PAGE_SHIFT;
-
-		/* is this mapping affected ?*/
-		if ((mapping->page_off + mapping_size) > new_pages) {
-			unsigned long first_bad = 0;
-
-			if (new_pages > mapping->page_off)
-				first_bad = new_pages - mapping->page_off;
-
-			err = zap_range_nolock(current->mm,
-					&kbase_vm_ops,
-					mapping->vm_start +
-					(first_bad << PAGE_SHIFT),
-					mapping->vm_end);
-
-			WARN(err,
-			     "Failed to zap VA range (0x%lx - 0x%lx);\n",
-			     mapping->vm_start +
-			     (first_bad << PAGE_SHIFT),
-			     mapping->vm_end
-			     );
-
-			/* The zap failed, give up and exit */
-			if (err)
-				goto failed;
-		}
-	}
-
-	return 0;
-
-failed:
-	return err;
+	if (new_pages != old_pages)
+		unmap_mapping_range(kctx->filp->f_mapping,
+			(reg->start_pfn + new_pages) << PAGE_SHIFT,
+			(old_pages - new_pages) << PAGE_SHIFT, 1);
 }
 
 static int kbase_mem_shrink_gpu_mapping(struct kbase_context *kctx,
@@ -1738,7 +1664,7 @@ static int kbase_mem_shrink_gpu_mapping(struct kbase_context *kctx,
 	return ret;
 }
 
-int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages, enum base_backing_threshold_status *failure_reason)
+int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages)
 {
 	u64 old_pages;
 	u64 delta;
@@ -1747,48 +1673,40 @@ int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages, en
 	bool read_locked = false;
 
 	KBASE_DEBUG_ASSERT(kctx);
-	KBASE_DEBUG_ASSERT(failure_reason);
 	KBASE_DEBUG_ASSERT(gpu_addr != 0);
+
+	if (gpu_addr & ~PAGE_MASK) {
+		dev_warn(kctx->kbdev->dev, "kbase:mem_commit: gpu_addr: passed parameter is invalid");
+		return -EINVAL;
+	}
 
 	KBASE_MM_DOWN_WRITE(current->mm);
 	kbase_gpu_vm_lock(kctx);
 
 	/* Validate the region */
 	reg = kbase_region_tracker_find_region_base_address(kctx, gpu_addr);
-	if (!reg || (reg->flags & KBASE_REG_FREE)) {
-		*failure_reason = BASE_BACKING_THRESHOLD_ERROR_INVALID_ARGUMENTS;
+	if (!reg || (reg->flags & KBASE_REG_FREE))
 		goto out_unlock;
-	}
 
 	KBASE_DEBUG_ASSERT(reg->cpu_alloc);
 	KBASE_DEBUG_ASSERT(reg->gpu_alloc);
 
-	if (reg->gpu_alloc->type != KBASE_MEM_TYPE_NATIVE) {
-		*failure_reason = BASE_BACKING_THRESHOLD_ERROR_NOT_GROWABLE;
+	if (reg->gpu_alloc->type != KBASE_MEM_TYPE_NATIVE)
 		goto out_unlock;
-	}
 
-	if (0 == (reg->flags & KBASE_REG_GROWABLE)) {
-		*failure_reason = BASE_BACKING_THRESHOLD_ERROR_NOT_GROWABLE;
+	if (0 == (reg->flags & KBASE_REG_GROWABLE))
 		goto out_unlock;
-	}
 
-	if (new_pages > reg->nr_pages) {
-		/* Would overflow the VA region */
-		*failure_reason = BASE_BACKING_THRESHOLD_ERROR_INVALID_ARGUMENTS;
+	/* Would overflow the VA region */
+	if (new_pages > reg->nr_pages)
 		goto out_unlock;
-	}
 
 	/* can't be mapped more than once on the GPU */
-	if (atomic_read(&reg->gpu_alloc->gpu_mappings) > 1) {
-		*failure_reason = BASE_BACKING_THRESHOLD_ERROR_NOT_GROWABLE;
+	if (atomic_read(&reg->gpu_alloc->gpu_mappings) > 1)
 		goto out_unlock;
-	}
 	/* can't grow regions which are ephemeral */
-	if (reg->flags & KBASE_REG_DONT_NEED) {
-		*failure_reason = BASE_BACKING_THRESHOLD_ERROR_NOT_GROWABLE;
+	if (reg->flags & KBASE_REG_DONT_NEED)
 		goto out_unlock;
-	}
 
 	if (new_pages == reg->gpu_alloc->nents) {
 		/* no change */
@@ -1809,13 +1727,13 @@ int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages, en
 
 		/* Allocate some more pages */
 		if (kbase_alloc_phy_pages_helper(reg->cpu_alloc, delta) != 0) {
-			*failure_reason = BASE_BACKING_THRESHOLD_ERROR_OOM;
+			res = -ENOMEM;
 			goto out_unlock;
 		}
 		if (reg->cpu_alloc != reg->gpu_alloc) {
 			if (kbase_alloc_phy_pages_helper(
 					reg->gpu_alloc, delta) != 0) {
-				*failure_reason = BASE_BACKING_THRESHOLD_ERROR_OOM;
+				res = -ENOMEM;
 				kbase_free_phy_pages_helper(reg->cpu_alloc,
 						delta);
 				goto out_unlock;
@@ -1834,25 +1752,21 @@ int kbase_mem_commit(struct kbase_context *kctx, u64 gpu_addr, u64 new_pages, en
 			if (reg->cpu_alloc != reg->gpu_alloc)
 				kbase_free_phy_pages_helper(reg->gpu_alloc,
 						delta);
-			*failure_reason = BASE_BACKING_THRESHOLD_ERROR_OOM;
+			res = -ENOMEM;
 			goto out_unlock;
 		}
 	} else {
 		delta = old_pages - new_pages;
 
 		/* Update all CPU mapping(s) */
-		res = kbase_mem_shrink_cpu_mapping(kctx, reg,
+		kbase_mem_shrink_cpu_mapping(kctx, reg,
 				new_pages, old_pages);
-		if (res) {
-			*failure_reason = BASE_BACKING_THRESHOLD_ERROR_OOM;
-			goto out_unlock;
-		}
 
 		/* Update the GPU mapping */
 		res = kbase_mem_shrink_gpu_mapping(kctx, reg,
 				new_pages, old_pages);
 		if (res) {
-			*failure_reason = BASE_BACKING_THRESHOLD_ERROR_OOM;
+			res = -ENOMEM;
 			goto out_unlock;
 		}
 
@@ -1897,7 +1811,7 @@ static void kbase_cpu_vm_close(struct vm_area_struct *vma)
 
 	kbase_gpu_vm_lock(map->kctx);
 
-	if (map->region) {
+	if (map->free_on_close) {
 		KBASE_DEBUG_ASSERT((map->region->flags & KBASE_REG_ZONE_MASK) ==
 				KBASE_REG_ZONE_SAME_VA);
 		/* Avoid freeing memory on the process death which results in
@@ -1922,54 +1836,38 @@ static vm_fault_t kbase_cpu_vm_fault(struct vm_fault *vmf)
 {
 	struct vm_area_struct *vma = vmf->vma;
 	struct kbase_cpu_mapping *map = vma->vm_private_data;
-	pgoff_t rel_pgoff;
-	size_t i;
-	vm_fault_t fault = VM_FAULT_SIGBUS;
-
-	KBASE_DEBUG_ASSERT(map);
-	KBASE_DEBUG_ASSERT(map->count > 0);
-	KBASE_DEBUG_ASSERT(map->kctx);
-	KBASE_DEBUG_ASSERT(map->alloc);
-
-	/* we don't use vmf->pgoff as it's affected by our mmap with
-	 * offset being a GPU VA or a cookie */
-	rel_pgoff = ((unsigned long)vmf->address - map->vm_start)
-			>> PAGE_SHIFT;
+	pgoff_t rel_pgoff = vmf->pgoff - map->region->start_pfn;
+	pgoff_t addr = vmf->address >> PAGE_SHIFT;
+	size_t i = rel_pgoff;
+	vm_fault_t fault;
 
 	kbase_gpu_vm_lock(map->kctx);
-	if (map->page_off + rel_pgoff >= map->alloc->nents)
+	if (rel_pgoff >= map->alloc->nents)
 		goto locked_bad_fault;
 
-	/* Fault on access to DONT_NEED regions */
 	if (map->alloc->reg && (map->alloc->reg->flags & KBASE_REG_DONT_NEED))
 		goto locked_bad_fault;
 
-	/* insert all valid pages from the fault location */
-	for (i = rel_pgoff;
-	     i < MIN((vma->vm_end - vma->vm_start) >> PAGE_SHIFT,
-	     map->alloc->nents - map->page_off); i++) {
-		fault = vmf_insert_pfn(vma, map->vm_start + (i << PAGE_SHIFT),
-		    PFN_DOWN(map->alloc->pages[map->page_off + i]));
-		if (fault != VM_FAULT_NOPAGE)
+	while (i < map->alloc->nents && addr < vma->vm_end >> PAGE_SHIFT) {
+		fault = vmf_insert_pfn(vma, addr << PAGE_SHIFT,
+				     PFN_DOWN(map->alloc->pages[i]));
+		if (fault & VM_FAULT_ERROR)
 			goto locked_bad_fault;
+		i++;
+		addr++;
 	}
-
 	kbase_gpu_vm_unlock(map->kctx);
-	/* we resolved it, nothing for VM to do */
 	return VM_FAULT_NOPAGE;
 
 locked_bad_fault:
 	dev_warn_ratelimited(map->kctx->kbdev->dev,
-		"mali_kbase: CPU mmap fault failed addr=0x%lx rel_pgoff=%lu page_off=%lu nents=%zu reg_flags=0x%lx fault=0x%x\n",
-		(unsigned long)vmf->address, (unsigned long)rel_pgoff,
-		(unsigned long)map->page_off, map->alloc->nents,
-		map->alloc->reg ? map->alloc->reg->flags : 0,
-		(unsigned int)fault);
+		"mali_kbase: CPU mmap fault failed addr=0x%lx pgoff=%lu nents=%zu\n",
+		vmf->address, (unsigned long)rel_pgoff, map->alloc->nents);
 	kbase_gpu_vm_unlock(map->kctx);
-	return fault;
+	return VM_FAULT_SIGBUS;
 }
 
-static const struct vm_operations_struct kbase_vm_ops = {
+const struct vm_operations_struct kbase_vm_ops = {
 	.open  = kbase_cpu_vm_open,
 	.close = kbase_cpu_vm_close,
 	.fault = kbase_cpu_vm_fault
@@ -2054,16 +1952,9 @@ static int kbase_cpu_mmap(struct kbase_va_region *reg, struct vm_area_struct *vm
 		goto out;
 	}
 
-	map->page_off = start_off;
-	map->region = free_on_close ? reg : NULL;
+	map->region = reg;
+	map->free_on_close = free_on_close;
 	map->kctx = reg->kctx;
-	map->vm_start = vma->vm_start + aligned_offset;
-	if (aligned_offset) {
-		KBASE_DEBUG_ASSERT(!start_off);
-		map->vm_end = map->vm_start + (reg->nr_pages << PAGE_SHIFT);
-	} else {
-		map->vm_end = vma->vm_end;
-	}
 	map->alloc = kbase_mem_phy_alloc_get(reg->cpu_alloc);
 	map->count = 1; /* start with one ref */
 
