@@ -2009,13 +2009,13 @@ static long kbase_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	/* The UK ioctl values overflow the cmd field causing the type to be
 	 * incremented
 	 */
-	if (_IOC_TYPE(cmd) == LINUX_UK_BASE_MAGIC+2)
+	if (_IOC_TYPE(cmd) == KBASE_IOCTL_TYPE + 2)
 		return kbase_legacy_ioctl(filp, cmd, arg);
 
 	/* The UK version check IOCTL doesn't overflow the cmd field, so is
 	 * handled separately here
 	 */
-	if (cmd == _IOC(_IOC_READ|_IOC_WRITE, LINUX_UK_BASE_MAGIC,
+	if (cmd == _IOC(_IOC_READ|_IOC_WRITE, KBASE_IOCTL_TYPE,
 				UKP_FUNC_ID_CHECK_VERSION,
 				sizeof(struct uku_version_check_args)))
 		return kbase_legacy_ioctl(filp, cmd, arg);
