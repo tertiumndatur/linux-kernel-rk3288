@@ -189,9 +189,11 @@ static void kbase_pm_gpu_poweroff_wait_wq(struct work_struct *data)
 	mutex_lock(&kbdev->pm.lock);
 
 	if (!backend->poweron_required) {
+		spin_lock_irqsave(&kbdev->hwaccess_lock, flags);
 		WARN_ON(kbdev->l2_available_bitmap ||
 				kbdev->shader_available_bitmap ||
 				kbdev->tiler_available_bitmap);
+		spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 
 		/* Consume any change-state events */
 		kbase_timeline_pm_check_handle_event(kbdev,
@@ -226,6 +228,7 @@ static void kbase_pm_gpu_poweroff_wait_wq(struct work_struct *data)
 	if (backend->poweron_required) {
 		backend->poweron_required = false;
 		kbase_pm_update_cores_state_nolock(kbdev);
+		kbase_backend_slot_update(kbdev);
 	}
 	spin_unlock_irqrestore(&kbdev->hwaccess_lock, flags);
 
