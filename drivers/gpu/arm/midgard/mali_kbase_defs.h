@@ -235,18 +235,27 @@ struct kbase_jd_atom_dependency {
 /**
  * struct kbase_io_access - holds information about 1 register access
  *
- * @addr: first bit indicates r/w (r=0, w=1)
+ * @addr: MMIO offset; first bit indicates r/w (r=0, w=1)
  * @value: value written or read
+ * @timestamp_ns: monotonic time of recording, not a hardware timestamp
+ * @caller: caller of kbase_reg_read/write
+ * @pid: task recording the access
+ * @cpu: CPU recording the access
  */
 struct kbase_io_access {
 	uintptr_t addr;
 	u32 value;
+	u64 timestamp_ns;
+	unsigned long caller;
+	pid_t pid;
+	u16 cpu;
 };
 
 /**
  * struct kbase_io_history - keeps track of all recent register accesses
  *
  * @enabled: true if register accesses are recorded, false otherwise
+ * @pm_stall_reported: a stalled PM wait has already been diagnosed
  * @lock: spinlock protecting kbase_io_access array
  * @count: number of registers read/written
  * @size: number of elements in kbase_io_access array
@@ -258,6 +267,7 @@ struct kbase_io_history {
 #else
 	u32 enabled;
 #endif
+	bool pm_stall_reported;
 
 	spinlock_t lock;
 	size_t count;

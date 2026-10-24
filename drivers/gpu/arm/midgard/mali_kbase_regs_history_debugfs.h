@@ -41,6 +41,9 @@ struct kbase_device;
  */
 void kbasep_regs_history_debugfs_init(struct kbase_device *kbdev);
 
+/* Read-only stalled-transition snapshot; freezes recording, not the GPU. */
+void kbase_pm_debug_stall(struct kbase_device *kbdev);
+
 #else /* CONFIG_DEBUG_FS */
 
 #define kbasep_regs_history_debugfs_init CSTD_NOP

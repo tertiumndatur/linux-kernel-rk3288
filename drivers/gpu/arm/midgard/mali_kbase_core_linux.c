@@ -4436,6 +4436,11 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 	kbdev->inited_subsys |= inited_io_history;
+#if defined(CONFIG_DEBUG_FS) && !defined(CONFIG_MALI_NO_MALI)
+	if (kbdev->io_history.enabled)
+		dev_info(kbdev->dev, "Boot MMIO history enabled (%u entries)\n",
+				kbdev->io_history.size);
+#endif
 
 	err = kbase_backend_early_init(kbdev);
 	if (err) {

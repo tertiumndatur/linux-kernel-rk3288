@@ -24,12 +24,21 @@
 #include <backend/gpu/mali_kbase_pm_internal.h>
 
 #include <backend/gpu/mali_kbase_device_internal.h>
+#include <linux/ktime.h>
+#include <linux/moduleparam.h>
 
 #if !defined(CONFIG_MALI_NO_MALI)
 
 
 #ifdef CONFIG_DEBUG_FS
 
+static bool regs_history_boot = IS_ENABLED(CONFIG_MALI_PM_DEBUG);
+module_param(regs_history_boot, bool, 0444);
+MODULE_PARM_DESC(regs_history_boot, "Record MMIO starting at device probe");
+
+static ushort regs_history_boot_size = 65535;
+module_param(regs_history_boot_size, ushort, 0444);
+MODULE_PARM_DESC(regs_history_boot_size, "Boot MMIO history entries (1..65535)");
 
 int kbase_io_history_resize(struct kbase_io_history *h, u16 new_size)
 {
@@ -38,11 +47,11 @@ int kbase_io_history_resize(struct kbase_io_history *h, u16 new_size)
 	unsigned long flags;
 
 	if (!new_size)
-		goto out_err; /* The new size must not be 0 */
+		return -EINVAL;
 
 	new_buf = vmalloc(new_size * sizeof(*h->buf));
 	if (!new_buf)
-		goto out_err;
+		return -ENOMEM;
 
 	spin_lock_irqsave(&h->lock, flags);
 
@@ -56,27 +65,30 @@ int kbase_io_history_resize(struct kbase_io_history *h, u16 new_size)
 	h->count = 0;
 	h->size = new_size;
 	h->buf = new_buf;
+	h->pm_stall_reported = false;
 
 	spin_unlock_irqrestore(&h->lock, flags);
 
 	vfree(old_buf);
 
 	return 0;
-
-out_err:
-	return -1;
 }
 
 
 int kbase_io_history_init(struct kbase_io_history *h, u16 n)
 {
+	int err;
+
 	h->enabled = false;
 	spin_lock_init(&h->lock);
 	h->count = 0;
 	h->size = 0;
 	h->buf = NULL;
-	if (kbase_io_history_resize(h, n))
-		return -1;
+	err = kbase_io_history_resize(h, regs_history_boot ?
+			regs_history_boot_size : n);
+	if (err)
+		return err;
+	h->enabled = regs_history_boot;
 
 	return 0;
 }
@@ -92,27 +104,35 @@ void kbase_io_history_term(struct kbase_io_history *h)
 /* kbase_io_history_add - add new entry to the register access history
  *
  * @h: Pointer to the history data structure
- * @addr: Register address
+ * @offset: Register offset
  * @value: The value that is either read from or written to the register
  * @write: 1 if it's a register write, 0 if it's a read
+ * @caller: caller of kbase_reg_read/write
  */
 static void kbase_io_history_add(struct kbase_io_history *h,
-		void __iomem const *addr, u32 value, u8 write)
+		u16 offset, u32 value, u8 write, unsigned long caller)
 {
 	struct kbase_io_access *io;
 	unsigned long flags;
 
 	spin_lock_irqsave(&h->lock, flags);
+	if (!READ_ONCE(h->enabled))
+		goto out;
 
 	io = &h->buf[h->count % h->size];
-	io->addr = (uintptr_t)addr | write;
+	io->addr = (uintptr_t)offset | write;
 	io->value = value;
+	io->timestamp_ns = ktime_get_mono_fast_ns();
+	io->caller = caller;
+	io->pid = task_pid_nr(current);
+	io->cpu = raw_smp_processor_id();
 	++h->count;
 	/* If count overflows, move the index by the buffer size so the entire
 	 * buffer will still be dumped later */
 	if (unlikely(!h->count))
 		h->count = h->size;
 
+out:
 	spin_unlock_irqrestore(&h->lock, flags);
 }
 
@@ -124,13 +144,12 @@ void kbase_io_history_dump(struct kbase_device *kbdev)
 	size_t iters;
 	unsigned long flags;
 
-	if (!unlikely(h->enabled))
-		return;
-
 	spin_lock_irqsave(&h->lock, flags);
 
 	dev_err(kbdev->dev, "Register IO History:");
 	iters = (h->size > h->count) ? h->count : h->size;
+	/* Keep fault logging bounded; debugfs retains the complete ring. */
+	iters = min_t(size_t, iters, 128);
 	dev_err(kbdev->dev, "Last %zu register accesses of %zu total:\n", iters,
 			h->count);
 	for (i = 0; i < iters; ++i) {
@@ -138,8 +157,11 @@ void kbase_io_history_dump(struct kbase_device *kbdev)
 			&h->buf[(h->count - iters + i) % h->size];
 		char const access = (io->addr & 1) ? 'w' : 'r';
 
-		dev_err(kbdev->dev, "%6i: %c: reg 0x%p val %08x\n", i, access,
-				(void *)(io->addr & ~0x1), io->value);
+		dev_err(kbdev->dev,
+			"%6zu: %c: reg 0x%04x val %08x time_ns=%llu cpu=%u pid=%d caller=%pS\n",
+			h->count - iters + i, access,
+			(u32)(io->addr & ~(uintptr_t)1), io->value,
+			io->timestamp_ns, io->cpu, io->pid, (void *)io->caller);
 	}
 
 	spin_unlock_irqrestore(&h->lock, flags);
@@ -159,9 +181,9 @@ void kbase_reg_write(struct kbase_device *kbdev, u16 offset, u32 value,
 	writel(value, kbdev->reg + offset);
 
 #ifdef CONFIG_DEBUG_FS
-	if (unlikely(kbdev->io_history.enabled))
-		kbase_io_history_add(&kbdev->io_history, kbdev->reg + offset,
-				value, 1);
+	if (unlikely(READ_ONCE(kbdev->io_history.enabled)))
+		kbase_io_history_add(&kbdev->io_history, offset, value, 1,
+				_RET_IP_);
 #endif /* CONFIG_DEBUG_FS */
 	dev_dbg(kbdev->dev, "w: reg %04x val %08x", offset, value);
 
@@ -183,9 +205,9 @@ u32 kbase_reg_read(struct kbase_device *kbdev, u16 offset,
 	val = readl(kbdev->reg + offset);
 
 #ifdef CONFIG_DEBUG_FS
-	if (unlikely(kbdev->io_history.enabled))
-		kbase_io_history_add(&kbdev->io_history, kbdev->reg + offset,
-				val, 0);
+	if (unlikely(READ_ONCE(kbdev->io_history.enabled)))
+		kbase_io_history_add(&kbdev->io_history, offset, val, 0,
+				_RET_IP_);
 #endif /* CONFIG_DEBUG_FS */
 	dev_dbg(kbdev->dev, "r: reg %04x val %08x", offset, val);
 

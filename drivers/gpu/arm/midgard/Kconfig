@@ -49,6 +49,20 @@ config MALI_MIDGARD_ENABLE_TRACE
 	  Enables tracing in kbase.  Trace log available through
 	  the "mali_trace" debugfs file, when the CONFIG_DEBUG_FS is enabled
 
+config MALI_PM_DEBUG
+	bool "Mali power-management boot diagnostics"
+	depends on MALI_MIDGARD && DEBUG_FS && !MALI_NO_MALI
+	select MALI_MIDGARD_ENABLE_TRACE
+	default n
+	help
+	  Record up to 65535 MMIO accesses starting before backend initialization.
+	  A power transition waiting for five seconds prints a read-only PM
+	  snapshot and stops MMIO recording to preserve the preceding history.
+	  Waiting continues normally; this does not reset or power-cycle the GPU.
+	  Read pm_state, regs_history and mali_trace under debugfs/mali0.
+	  Boot recording uses about 2 MiB and adds overhead to register accesses.
+	  mali_kbase.regs_history_boot=0 disables boot recording.
+
 config MALI_DEVFREQ
 	bool "devfreq support for Mali"
 	depends on MALI_MIDGARD && PM_DEVFREQ

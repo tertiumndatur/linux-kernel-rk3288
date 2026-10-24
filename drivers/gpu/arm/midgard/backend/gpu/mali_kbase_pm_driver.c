@@ -32,6 +32,7 @@
 #include <mali_kbase_config_defaults.h>
 #include <mali_kbase_smc.h>
 #include <mali_kbase_hwaccess_jm.h>
+#include <mali_kbase_regs_history_debugfs.h>
 #include <backend/gpu/mali_kbase_cache_policy_backend.h>
 #include <backend/gpu/mali_kbase_device_internal.h>
 #include <backend/gpu/mali_kbase_irq_internal.h>
@@ -817,8 +818,23 @@ void kbase_pm_check_transitions_sync(struct kbase_device *kbdev)
 	timeout = jiffies + PM_TIMEOUT;
 
 	/* Wait for cores */
+#ifdef CONFIG_MALI_PM_DEBUG
+	ret = wait_event_killable_timeout(
+			kbdev->pm.backend.gpu_in_desired_state_wait,
+			kbdev->pm.backend.gpu_in_desired_state, PM_TIMEOUT);
+	if (!ret) {
+		kbase_pm_debug_stall(kbdev);
+		/* Diagnose once, then retain the original wait semantics. */
+		ret = wait_event_killable(
+				kbdev->pm.backend.gpu_in_desired_state_wait,
+				kbdev->pm.backend.gpu_in_desired_state);
+	} else if (ret > 0) {
+		ret = 0;
+	}
+#else
 	ret = wait_event_killable(kbdev->pm.backend.gpu_in_desired_state_wait,
 			kbdev->pm.backend.gpu_in_desired_state);
+#endif
 
 	if (ret < 0 && time_after(jiffies, timeout)) {
 		dev_err(kbdev->dev, "Power transition timed out unexpectedly\n");
