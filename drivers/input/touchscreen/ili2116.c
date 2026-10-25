@@ -343,6 +343,8 @@ MODULE_DEVICE_TABLE(of, ili2116_dt_ids);
 static struct i2c_driver ili2116_ts_driver = {
 	.driver = {
 		.name = ILI2116_NAME,
+		/* Match vendor ordering during the touchscreen reset delay. */
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = ili2116_dt_ids,
 	},
 	.probe = ili2116_i2c_probe,
