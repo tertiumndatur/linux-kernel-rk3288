@@ -1,0 +1,66 @@
+name: Build ARM kernel
+
+on: [push, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arm-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernel:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCH: arm
+      CROSS_COMPILE: arm-linux-gnueabihf-
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential \
+            gcc-arm-linux-gnueabihf bc bison flex libelf-dev libssl-dev kmod cpio
+
+      - name: Configure and build zImage and modules
+        run: |
+          git ls-files --error-unmatch .config
+          make olddefconfig
+          make -j"$(nproc)" zImage modules
+
+      - name: Stage and verify the build
+        run: |
+          release=$(make -s kernelrelease)
+          stage="$RUNNER_TEMP/module-root"
+          out="$RUNNER_TEMP/kernel-artifacts"
+          mkdir -p "$stage" "$out"
+          make modules_install INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1
+
+          install -m 644 arch/arm/boot/zImage "$out/zImage"
+          scripts/extract-ikconfig "$out/zImage" > "$out/kernel.config"
+          cmp .config "$out/kernel.config"
+
+          modtree="lib/modules/$release"
+          tar -C "$stage" --exclude="$modtree/build" --exclude="$modtree/source" \
+            -czf "$out/modules.tar.gz" "$modtree"
+
+          cd "$out"
+          printf 'kernelrelease=%s\ncommit=%s\n' "$release" "$GITHUB_SHA" > build-info.txt
+          sha256sum zImage modules.tar.gz kernel.config build-info.txt > SHA256SUMS
+
+      - name: Upload kernel and modules
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: arm-kernel-${{ github.sha }}
+          path: ${{ runner.temp }}/kernel-artifacts/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
