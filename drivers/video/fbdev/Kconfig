@@ -45,6 +45,16 @@ menuconfig FB
 	  (e.g. an accelerated X server) and that are not frame buffer
 	  device-aware may cause unexpected results. If unsure, say N.
 
+config FB_VERBOSE_LOG
+	bool "Log framebuffer memory setup and DMA-BUF exports"
+	depends on FB
+	default n
+	help
+	  Log framebuffer aperture comparisons, Rockchip framebuffer CMA
+	  allocations, and the first 32 DMA-BUF exports at each log site.
+	  Leave disabled for normal use. This only controls diagnostics;
+	  it does not affect buffer allocation, export, or error reporting.
+
 config FIRMWARE_EDID
 	bool "Enable firmware EDID"
 	depends on FB

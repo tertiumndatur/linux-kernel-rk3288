@@ -394,7 +394,7 @@ static int kbase_jd_pre_external_resources(struct kbase_jd_atom *katom, const st
 			goto failed_loop;
 		}
 
-		if (atomic_inc_return(&extres_log_count) <= 64)
+		if (kbase_verbose_log_sample(&extres_log_count, 64))
 			dev_info(katom->kctx->kbdev->dev,
 				 "mali_kbase: JOB extres atom=%d core_req=0x%x nr_extres=%u idx=%u raw=0x%llx addr=0x%llx exclusive=%d reg_start=0x%llx reg_pages=%zu reg_flags=0x%lx alloc_type=%d\n",
 				 kbase_jd_atom_id(katom->kctx, katom),

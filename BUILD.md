@@ -8,8 +8,17 @@ from **Actions > Build ARM kernel > Run workflow**.
 
 ## Download a build
 
-Open the successful run and download **arm-kernel-<commit SHA>** under
-**Artifacts**. Unzip it and run `sha256sum -c SHA256SUMS` from that directory.
+Successful pushes to `5.15.97-rt61` automatically publish a **GitHub Release**.
+No manual tag is needed. Under **Releases**, choose
+`kernel-5.15.97-rt61-<12-character commit SHA>` and download the five assets
+listed below into one directory. A failed or cancelled build does not publish
+a release. Retrying publication for the same commit does not replace an
+already published release.
+
+Other branches and manual runs produce Actions artifacts only. Open the
+successful run, download **arm-kernel-<commit SHA>** under **Artifacts** and
+unzip it. For either download method, run `sha256sum -c SHA256SUMS` in the
+directory containing the files.
 
 | File | Contents |
 | --- | --- |
@@ -21,6 +30,16 @@ Open the successful run and download **arm-kernel-<commit SHA>** under
 
 Use the image and modules from the same run. Modules maintained outside this
 tree are not included. Mali Midgard is built into the image in this config.
+
+## USB wireless adapters
+
+USB Wi-Fi and Bluetooth drivers are built as modules. Install the matching
+`modules.tar.gz` on the device as well as the kernel. Some adapters need
+chip-specific firmware in `/lib/firmware/`; the release does not include it.
+If an adapter appears in `lsusb` but not in `iw dev` or `bluetoothctl list`,
+check `lsusb -t` for the bound driver and `dmesg` for the requested firmware
+filename. Support depends on the USB ID and chipset revision, not just the
+product name. Some IDs enabled in this 5.15 tree are marked experimental.
 
 ## Build locally
 

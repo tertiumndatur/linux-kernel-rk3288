@@ -1107,7 +1107,7 @@ static struct kbase_va_region *kbase_mem_from_umm(struct kbase_context *kctx,
 	reg->gpu_alloc->imported.umm.current_mapping_usage_count = 0;
 	reg->extent = 0;
 
-	if (atomic_inc_return(&umm_import_log_count) <= 16)
+	if (kbase_verbose_log_sample(&umm_import_log_count, 16))
 		dev_info(kctx->kbdev->dev,
 			 "mali_kbase: UMM import fd=%d exp=%s size=%zu padding=%u va_pages=%llu orig_flags=0x%llx out_flags=0x%llx reg_start=0x%llx reg_pages=%zu reg_flags=0x%lx shared=%d\n",
 			 fd, dma_buf->exp_name ? dma_buf->exp_name : "?",
@@ -1213,10 +1213,11 @@ static struct kbase_va_region *kbase_mem_from_user_buffer(
 			NULL, NULL);
 	KBASE_MM_UP_READ(current->mm);
 
-	dev_info(kctx->kbdev->dev,
-		 "mali_kbase: USER_BUF gup addr=0x%lx size=%lu va_pages=%llu faulted=%ld flags=0x%llx\n",
-		 address, size, (unsigned long long)*va_pages, faulted_pages,
-		 (unsigned long long)*flags);
+	if (IS_ENABLED(CONFIG_MALI_VERBOSE_LOG))
+		dev_info(kctx->kbdev->dev,
+			 "mali_kbase: USER_BUF gup addr=0x%lx size=%lu va_pages=%llu faulted=%ld flags=0x%llx\n",
+			 address, size, (unsigned long long)*va_pages, faulted_pages,
+			 (unsigned long long)*flags);
 
 	if (faulted_pages != *va_pages)
 		goto fault_mismatch;
@@ -2135,7 +2136,7 @@ int kbase_mmap(struct file *file, struct vm_area_struct *vma)
 	struct device *dev = kctx->kbdev->dev;
 	size_t aligned_offset = 0;
 	static atomic_t mmap_log_count = ATOMIC_INIT(0);
-	bool log_this_mmap = atomic_inc_return(&mmap_log_count) <= 64;
+	bool log_this_mmap = kbase_verbose_log_sample(&mmap_log_count, 64);
 
 	dev_dbg(dev, "kbase_mmap\n");
 	nr_pages = (vma->vm_end - vma->vm_start) >> PAGE_SHIFT;

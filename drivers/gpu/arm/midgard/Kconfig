@@ -49,6 +49,17 @@ config MALI_MIDGARD_ENABLE_TRACE
 	  Enables tracing in kbase.  Trace log available through
 	  the "mali_trace" debugfs file, when the CONFIG_DEBUG_FS is enabled
 
+config MALI_VERBOSE_LOG
+	bool "Log Mali userspace and memory operations"
+	depends on MALI_MIDGARD
+	default n
+	help
+	  Write diagnostic messages about the userspace ABI handshake,
+	  legacy ioctls, memory mappings, imports and job resources to the
+	  kernel log. This can slow down systems with a serial console.
+	  Leave disabled for normal use. Errors and PM diagnostics are
+	  independent of this option.
+
 config MALI_PM_DEBUG
 	bool "Mali power-management boot diagnostics"
 	depends on MALI_MIDGARD && DEBUG_FS && !MALI_NO_MALI

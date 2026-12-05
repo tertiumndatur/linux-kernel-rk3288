@@ -496,8 +496,9 @@ rockchip_gem_create_framebuffer(struct drm_device *drm, unsigned int size)
 	}
 
 	rk_obj->cma = rmem->priv;
-	DRM_INFO("fbdev CMA allocation phys=%pa size=%zu pages=%lu\n",
-		 &phys, rk_obj->base.size, num_pages);
+	if (IS_ENABLED(CONFIG_FB_VERBOSE_LOG))
+		DRM_INFO("fbdev CMA allocation phys=%pa size=%zu pages=%lu\n",
+			 &phys, rk_obj->base.size, num_pages);
 	return rk_obj;
 
 alloc_normal:

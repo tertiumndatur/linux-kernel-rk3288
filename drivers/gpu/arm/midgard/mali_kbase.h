@@ -69,6 +69,13 @@
 #ifdef CONFIG_GPU_TRACEPOINTS
 #include <trace/events/gpu.h>
 #endif
+
+static inline bool kbase_verbose_log_sample(atomic_t *count, int limit)
+{
+	return IS_ENABLED(CONFIG_MALI_VERBOSE_LOG) &&
+		atomic_add_unless(count, 1, limit);
+}
+
 /**
  * @page page_base_kernel_main Kernel-side Base (KBase) APIs
  *

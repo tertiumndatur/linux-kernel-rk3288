@@ -5,12 +5,11 @@ on: [push, workflow_dispatch]
 permissions:
   contents: read
 
-concurrency:
-  group: arm-kernel-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   kernel:
+    concurrency:
+      group: arm-kernel-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-22.04
     timeout-minutes: 180
     defaults:
@@ -64,3 +63,46 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  release:
+    name: Publish kernel release
+    needs: kernel
+    if: github.event_name == 'push' && github.ref == 'refs/heads/5.15.97-rt61' && !github.event.deleted
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: arm-kernel-release-${{ github.sha }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download and verify this build
+        shell: bash
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "arm-kernel-$GITHUB_SHA" --dir dist
+          cd dist
+          sha256sum --strict --check SHA256SUMS
+          grep -Fx "commit=$GITHUB_SHA" build-info.txt
+
+      - name: Publish verified files
+        shell: bash
+        working-directory: dist
+        run: |
+          short_sha=${GITHUB_SHA:0:12}
+          tag="kernel-$GITHUB_REF_NAME-$short_sha"
+          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" == false ]]; then
+              echo "Release $tag is already published."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --title "ARM kernel $GITHUB_REF_NAME ($short_sha)" \
+              --notes "Kernel and in-tree modules from commit $GITHUB_SHA."
+          fi
+          gh release upload "$tag" zImage modules.tar.gz kernel.config build-info.txt SHA256SUMS --clobber
+          gh release edit "$tag" --draft=false

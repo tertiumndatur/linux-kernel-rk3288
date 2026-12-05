@@ -222,9 +222,10 @@ static void kbase_api_handshake(struct uku_version_check_args *version)
 		break;
 	}
 
-	pr_info_once("mali_kbase: UK API handshake requested %u.%u, returned %u.%u\n",
-		     requested_major, requested_minor, version->major,
-		     version->minor);
+	if (IS_ENABLED(CONFIG_MALI_VERBOSE_LOG))
+		pr_info_once("mali_kbase: UK API handshake requested %u.%u, returned %u.%u\n",
+			     requested_major, requested_minor, version->major,
+			     version->minor);
 }
 
 /**
@@ -524,11 +525,12 @@ copy_failed:
 					query->query, &query->value) != 0)
 				ukh->ret = MALI_ERROR_FUNCTION_FAILED;
 			else {
-				dev_info(kbdev->dev,
-					 "mali_kbase: MEM_QUERY gpu=0x%llx query=%d value=0x%llx\n",
-					 (unsigned long long)query->gpu_addr,
-					 query->query,
-					 (unsigned long long)query->value);
+				if (IS_ENABLED(CONFIG_MALI_VERBOSE_LOG))
+					dev_info(kbdev->dev,
+						 "mali_kbase: MEM_QUERY gpu=0x%llx query=%llu value=0x%llx\n",
+						 (unsigned long long)query->gpu_addr,
+						 (unsigned long long)query->query,
+						 (unsigned long long)query->value);
 				ukh->ret = MALI_ERROR_NONE;
 			}
 			break;
@@ -1218,8 +1220,9 @@ static int kbase_open(struct inode *inode, struct file *filp)
 	if (!kbdev)
 		return -ENODEV;
 
-	dev_info_once(kbdev->dev, "mali_kbase: /dev/%s opened minor=%u\n",
-		      kbdev->devname, iminor(inode));
+	if (IS_ENABLED(CONFIG_MALI_VERBOSE_LOG))
+		dev_info_once(kbdev->dev, "mali_kbase: /dev/%s opened minor=%u\n",
+			      kbdev->devname, iminor(inode));
 
 	kctx = kbase_create_context(kbdev, is_compat_task());
 	if (!kctx) {
@@ -1444,7 +1447,7 @@ static long kbase_legacy_ioctl(struct file *filp, unsigned int cmd,
 	}
 
 	dispatch_ret = kbase_dispatch(kctx, &msg, size);
-	log_this_ioctl = atomic_inc_return(&ioctl_log_count) <= 64;
+	log_this_ioctl = kbase_verbose_log_sample(&ioctl_log_count, 64);
 	if (log_this_ioctl)
 		dev_info(kctx->kbdev->dev,
 			 "mali_kbase: ioctl cmd=0x%x type=0x%x nr=%u(%s) id=%u size=%u dispatch_ret=%d uk_ret=%u\n",

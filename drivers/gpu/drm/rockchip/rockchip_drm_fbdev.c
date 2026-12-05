@@ -30,20 +30,20 @@ static struct dma_buf *rockchip_fbdev_dmabuf_export(struct fb_info *info,
 	struct drm_fb_helper *helper = info->par;
 	struct rockchip_drm_private *private = to_drm_private(helper);
 	struct dma_buf *dmabuf;
-	struct rockchip_gem_object *rk_obj;
 	static atomic_t fbdev_export_log_count = ATOMIC_INIT(0);
-
-	(void)flags;
 
 	if (!private->fbdev_bo)
 		return ERR_PTR(-ENODEV);
 
-	rk_obj = to_rockchip_obj(private->fbdev_bo);
-	if (atomic_inc_return(&fbdev_export_log_count) <= 32)
+	if (IS_ENABLED(CONFIG_FB_VERBOSE_LOG) &&
+	    atomic_add_unless(&fbdev_export_log_count, 1, 32)) {
+		struct rockchip_gem_object *rk_obj = to_rockchip_obj(private->fbdev_bo);
+
 		DRM_INFO("fbdev dmabuf export flags=0x%x obj_size=%zu rk_size=%zu dma=%pad kvaddr=%p pages=%lu sgt=%p attrs=0x%lx\n",
 			 flags, private->fbdev_bo->size, rk_obj->size,
 			 &rk_obj->dma_addr, rk_obj->kvaddr, rk_obj->num_pages,
 			 rk_obj->sgt, rk_obj->dma_attrs);
+	}
 
 	dmabuf = drm_gem_prime_export(private->fbdev_bo, O_RDWR);
 	if (IS_ERR(dmabuf))

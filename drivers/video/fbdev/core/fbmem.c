@@ -1213,11 +1213,10 @@ static long do_fb_ioctl(struct fb_info *info, unsigned int cmd,
 		}
 
 		dmaexp.fd = ret;
-		if (atomic_inc_return(&fb_dmabuf_log_count) <= 32)
-			pr_info("fbmem: FBIOGET_DMABUF id=%s flags=0x%x fd=%ld exp=%s size=%zu\n",
-				info->fix.id, dmaexp.flags, ret,
-				dmabuf->exp_name ? dmabuf->exp_name : "?",
-				dmabuf->size);
+		if (IS_ENABLED(CONFIG_FB_VERBOSE_LOG) &&
+		    atomic_add_unless(&fb_dmabuf_log_count, 1, 32))
+			pr_info("fbmem: FBIOGET_DMABUF id=%s flags=0x%x fd=%u\n",
+				info->fix.id, dmaexp.flags, dmaexp.fd);
 		if (copy_to_user(argp, &dmaexp, sizeof(dmaexp))) {
 			close_fd(ret);
 			ret = -EFAULT;
@@ -1591,11 +1590,12 @@ static bool fb_do_apertures_overlap(struct apertures_struct *gena,
 		struct aperture *h = &hwa->ranges[i];
 		for (j = 0; j < gena->count; ++j) {
 			struct aperture *g = &gena->ranges[j];
-			printk(KERN_DEBUG "checking generic (%llx %llx) vs hw (%llx %llx)\n",
-				(unsigned long long)g->base,
-				(unsigned long long)g->size,
-				(unsigned long long)h->base,
-				(unsigned long long)h->size);
+			if (IS_ENABLED(CONFIG_FB_VERBOSE_LOG))
+				printk(KERN_DEBUG "checking generic (%llx %llx) vs hw (%llx %llx)\n",
+				       (unsigned long long)g->base,
+				       (unsigned long long)g->size,
+				       (unsigned long long)h->base,
+				       (unsigned long long)h->size);
 			if (apertures_overlap(g, h))
 				return true;
 		}

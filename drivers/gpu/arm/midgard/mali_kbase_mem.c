@@ -2247,7 +2247,7 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 		int j;
 		size_t pages = PFN_UP(sg_dma_len(s));
 
-		if (!first_len) {
+		if (IS_ENABLED(CONFIG_MALI_VERBOSE_LOG) && !first_len) {
 			first_dma = sg_dma_address(s);
 			first_len = sg_dma_len(s);
 		}
@@ -2265,7 +2265,7 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 			*pa++ = sg_dma_address(s) + (j << PAGE_SHIFT);
 	}
 
-	if (atomic_inc_return(&umm_map_log_count) <= 32)
+	if (kbase_verbose_log_sample(&umm_map_log_count, 32))
 		dev_info(kctx->kbdev->dev,
 			 "mali_kbase: UMM map exp=%s size=%zu nents=%u orig_nents=%u mapped_pages=%zu reg_pages=%zu start=0x%llx flags=0x%lx first_dma=%pad first_len=%u\n",
 			 alloc->imported.umm.dma_buf->exp_name ?
