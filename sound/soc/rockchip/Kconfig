@@ -34,6 +34,26 @@ config SND_SOC_ROCKCHIP_SPDIF
 	  Say Y or M if you want to add support for SPDIF driver for
 	  Rockchip SPDIF transceiver device.
 
+config SND_SOC_ROCKCHIP_INMUSIC_JP07
+	tristate "ASoC support for Rockchip based inMusic JP07 family boards"
+	depends on SND_SOC_ROCKCHIP && OF && GPIOLIB && HAVE_CLK
+	select SND_SOC_ROCKCHIP_I2S
+	select SND_SOC_INMUSIC_JP07
+	select SND_SOC_INMUSIC_NH08
+	help
+	  Enable the JP07 machine driver, including the HG02 and HV01 cards.
+	  Some cards in this family (e.g. JP20 and NH09) use the NH08 codec.
+
+config SND_SOC_ROCKCHIP_INMUSIC_NH08
+	tristate "ASoC support for Rockchip based inMusic NH08 family boards"
+	depends on SND_SOC_ROCKCHIP && OF && GPIOLIB && HAVE_CLK && I2C
+	select SND_SOC_ROCKCHIP_I2S
+	select SND_SOC_INMUSIC_NH08
+	select SND_SOC_TAS5805M_INMUSIC
+	help
+	  Enable the NH08 and NH10 cards with an audio codec and a separate
+	  TAS5805M speaker amplifier.
+
 config SND_SOC_ROCKCHIP_MAX98090
 	tristate "ASoC support for Rockchip boards using a MAX98090 codec"
 	depends on SND_SOC_ROCKCHIP && I2C && GPIOLIB && HAVE_CLK

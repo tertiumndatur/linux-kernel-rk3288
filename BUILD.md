@@ -31,6 +31,23 @@ directory containing the files.
 Use the image and modules from the same run. Modules maintained outside this
 tree are not included. Mali Midgard is built into the image in this config.
 
+## Onboard audio
+
+The module archive includes both inMusic ASoC card families from Linux
+6.18.44: `snd-soc-rockchip-inmusic-jp07` and `snd-soc-rockchip-inmusic-nh08`.
+It also includes both companion codecs (`snd-soc-inmusic-jp07` and
+`snd-soc-inmusic-nh08`) and the `snd-soc-tas5805m-inmusic` speaker amplifier.
+All retain their original module names. The board's device tree selects the
+card and codec; install the matching Rockchip I2S and PCM modules with them.
+Do not overlay vendor copies or leave stale duplicates in `updates/`.
+
+For example, the original Gigboard DTB selects the HG02 profile of the JP07
+drivers. After installing the matching kernel and modules, run
+`depmod -a 5.15.97-inmusic-2023-03-06-rt61` on the board and reboot. Check `aplay -l`
+and `arecord -l` for `HG02 PCM`. Use `hw:HG02,0` rather than a numeric card
+index. HG02 advertises 48 kHz, stereo capture and up to four playback
+channels. Other boards retain their own profiles and clock settings.
+
 ## USB wireless adapters
 
 USB Wi-Fi and Bluetooth drivers are built as modules. Install the matching
