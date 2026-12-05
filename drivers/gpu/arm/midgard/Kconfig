@@ -63,6 +63,15 @@ config MALI_PM_DEBUG
 	  Boot recording uses about 2 MiB and adds overhead to register accesses.
 	  mali_kbase.regs_history_boot=0 disables boot recording.
 
+config MALI_DEFAULT_ALWAYS_ON
+	bool "Start Mali with the always_on power policy"
+	depends on MALI_MIDGARD && !MALI_NO_MALI
+	help
+	  Select always_on instead of demand when the driver initializes.
+	  This keeps the GPU powered when idle and can increase power use.
+	  The policy can still be changed through the power_policy sysfs file.
+	  This option does not change the GPU frequency governor.
+
 config MALI_DEVFREQ
 	bool "devfreq support for Mali"
 	depends on MALI_MIDGARD && PM_DEVFREQ
