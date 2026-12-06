@@ -37,11 +37,6 @@
 
 #define beenthere(kctx, f, a...)  dev_dbg(kctx->kbdev->dev, "%s:" f, __func__, ##a)
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 0)
-/* random32 was renamed to prandom_u32 in 3.8 */
-#define prandom_u32 random32
-#endif
-
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
 #define KBASE_CURRENT_MM_DOWN_READ() down_read(&current->mm->mmap_lock)
 #define KBASE_CURRENT_MM_UP_READ() up_read(&current->mm->mmap_lock)
@@ -647,7 +642,7 @@ static void jd_force_failure(struct kbase_device *kbdev, struct kbase_jd_atom *k
 
 		if (kbdev->force_replay_random)
 			kbdev->force_replay_limit =
-			   (prandom_u32() % KBASEP_FORCE_REPLAY_RANDOM_LIMIT) + 1;
+				get_random_u32_below(KBASEP_FORCE_REPLAY_RANDOM_LIMIT) + 1;
 
 		dev_info(kbdev->dev, "force_replay : promoting to error\n");
 	}
@@ -1782,7 +1777,7 @@ void kbase_jd_zap_context(struct kbase_context *kctx)
 	 * queued outside the job scheduler.
 	 */
 
-	del_timer_sync(&kctx->soft_job_timeout);
+	timer_delete_sync(&kctx->soft_job_timeout);
 	list_for_each_safe(entry, tmp, &kctx->waiting_soft_jobs) {
 		katom = list_entry(entry, struct kbase_jd_atom, queue);
 		kbase_cancel_soft_job(katom);

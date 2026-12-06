@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az05.dtsi"
+#include "rk3288-az05-7in-display.dtsi"
+
+/ {
+	model = "HeadRush Prime";
+	compatible = "inmusic,hg06", "inmusic,az05", "rockchip,rk3288";
+	inmusic,product-code = "HG06";
+	inmusic,panel-rotation = <270>;
+
+	sound: sound {
+		compatible = "inmusic,hg06-audio", "inmusic,hv01-audio";
+		inmusic,cpu = <&i2s>;
+		inmusic,codec = <&sound_codec>;
+	};
+
+	sound_codec: sound-codec {
+		compatible = "inmusic,hg06-audio-codec", "inmusic,hv01-audio-codec";
+		#sound-dai-cells = <0>;
+		clocks = <&cru SCLK_I2S0_OUT>;
+		enable-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+		mute-gpios = <&gpio2 2 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio2 0 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&mute>, <&codec_reset>, <&an_power_en>;
+		pinctrl-names = "default";
+	};
+};
+
+&i2c2 {
+	status = "okay";
+};
+
+&i2s {
+	status = "okay";
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s0_bus>;
+};
+
+&mipi_panel {
+	rotation = <270>;
+};
+
+&pinctrl {
+	pcfg_output_4ma_fast: pcfg-output-4ma-fast {
+		bias-disable;
+		drive-strength = <4>;
+		slew-rate = <RK_SLEW_FAST>;
+	};
+
+	pcfg_output_4ma_slow: pcfg-output-4ma-slow {
+		bias-disable;
+		drive-strength = <4>;
+		slew-rate = <RK_SLEW_SLOW>;
+	};
+
+	i2s0 {
+		i2s0_bus: i2s0-bus {
+			rockchip,pins = <6 RK_PA0 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA1 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA2 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA3 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA4 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA5 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA6 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA7 1 &pcfg_output_4ma_slow>,
+					<6 RK_PB0 1 &pcfg_output_4ma_fast>;
+		};
+	};
+
+	sound-codec {
+		an_power_en: an-power-en {
+			rockchip,pins = <2 RK_PA1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_reset: codec-reset {
+			rockchip,pins = <2 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		mute: mute {
+			rockchip,pins = <2 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+&sdmmc {
+	status = "disabled";
+};

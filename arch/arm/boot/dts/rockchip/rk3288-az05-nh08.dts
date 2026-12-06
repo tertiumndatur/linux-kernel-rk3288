@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az05.dtsi"
+#include "rk3288-az05-7in-display.dtsi"
+
+/ {
+	model = "Numark MIXSTREAM PRO";
+	compatible = "inmusic,nh08", "inmusic,az05", "rockchip,rk3288";
+
+	inmusic,product-code = "NH08";
+	inmusic,panel-rotation = <90>;
+
+	analog_audio_supply: analog-audio-supply {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd_3.3va";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		enable-active-high;
+		gpio = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+		off-on-delay-us = <10000>;
+		pinctrl-0 = <&an_power_en>;
+		pinctrl-names = "default";
+		startup-delay-us = <1000>;
+		vin-supply = <&vcc_sys>;
+	};
+
+	clock_generator: clock-generator {
+		compatible = "ti,lv4040a";
+		#clock-cells = <1>;
+		clocks = <&mclk>;
+		clr-gpios = <&gpio2 0 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&codec_reset>;
+		pinctrl-names = "default";
+	};
+
+	mclk: mclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <22579200>;
+		clock-output-names = "mclk";
+	};
+
+	sd-mux {
+		compatible = "virtual-mux";
+		default-state = "basic";
+
+		state-basic {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ cap-sd-highspeed;
+					/delete-property/ sd-uhs-sdr12;
+					/delete-property/ sd-uhs-sdr25;
+					/delete-property/ sd-uhs-sdr50;
+					/delete-property/ sd-uhs-ddr50;
+					status = "okay";
+				};
+			};
+		};
+
+		state-hs {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ sd-uhs-sdr12;
+					/delete-property/ sd-uhs-sdr25;
+					/delete-property/ sd-uhs-sdr50;
+					/delete-property/ sd-uhs-ddr50;
+					cap-sd-highspeed;
+					status = "okay";
+				};
+			};
+		};
+
+		state-sdr12 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ sd-uhs-sdr25;
+					/delete-property/ sd-uhs-sdr50;
+					/delete-property/ sd-uhs-ddr50;
+					sd-uhs-sdr12;
+					status = "okay";
+				};
+			};
+		};
+
+		state-sdr25 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ sd-uhs-sdr50;
+					/delete-property/ sd-uhs-ddr50;
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					status = "okay";
+				};
+			};
+		};
+
+		state-sdr50 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ sd-uhs-ddr50;
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					status = "okay";
+				};
+			};
+		};
+
+		state-sdr104 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ sd-uhs-ddr50;
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					sd-uhs-sdr104;
+					status = "okay";
+				};
+			};
+		};
+
+		state-ddr50 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					sd-uhs-ddr50;
+					status = "okay";
+				};
+			};
+		};
+	};
+
+	sound: sound {
+		compatible = "inmusic,nh08-audio";
+		inmusic,cpu = <&i2s>;
+		inmusic,master-codec = <&sound_codec>;
+		inmusic,speaker-codec = <&speaker_codec>;
+	};
+
+	sound_codec: sound-codec {
+		compatible = "inmusic,nh08-audio-codec";
+		#sound-dai-cells = <0>;
+		clocks = <&mclk>, <&clock_generator 2>, <&clock_generator 8>;
+		clock-names = "mclk", "bclk", "lrclk";
+		mute-gpios = <&gpio2 2 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&mute>;
+		pinctrl-names = "default";
+		vdd-supply = <&analog_audio_supply>;
+		cvdd-supply = <&analog_audio_supply>;
+	};
+};
+
+&i2c2 {
+	status = "okay";
+
+	speaker_codec: tas5805m@2d {
+		compatible = "ti,tas5805m";
+		reg = <0x2d>;
+		#sound-dai-cells = <0>;
+		clocks = <&clock_generator 2>, <&clock_generator 8>;
+		clock-names = "sclk", "lrclk";
+		dvdd-supply = <&vcc_3v3>;
+		interrupt-parent = <&gpio7>;
+		interrupts = <20 IRQ_TYPE_EDGE_FALLING>;
+		pdn-gpios = <&gpio7 RK_PC3 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&amp_fault &amp_pdn>;
+		pvdd-supply = <&vcc_sys>;
+	};
+
+	eta5805@2f {
+		compatible = "eta,eta5805";
+		reg = <0x2f>;
+		#sound-dai-cells = <0>;
+		clocks = <&clock_generator 2>, <&clock_generator 8>;
+		clock-names = "bclk", "fsync";
+		eta,dsp-config-name = "nh08";
+		dvdd-supply = <&vcc_3v3>;
+		pdn-gpios = <&gpio7 RK_PC3 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&amp_fault &amp_pdn>;
+		pvdd-supply = <&vcc_sys>;
+		status = "disabled";
+	};
+};
+
+&i2s {
+	status = "okay";
+
+	assigned-clocks = <&cru SCLK_I2S_PRE>, <&cru SCLK_I2S_SRC>;
+	assigned-clock-parents = <&cru SCLK_I2S_FRAC>, <&cru PLL_GPLL>;
+	assigned-clock-rates = <0>, <594000000>;
+};
+
+&mipi_panel {
+	rotation = <90>;
+};
+
+&sdmmc {
+	status = "disabled";
+};
+
+&uart1 {
+	status = "okay";
+
+	control_surface: control-surface {
+		compatible = "serial-midi";
+		current-speed = <115200>;
+		label = "Control Surface";
+	};
+};

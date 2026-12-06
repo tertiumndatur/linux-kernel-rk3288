@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (C) Fuzhou Rockchip Electronics Co.Ltd
+ * Copyright (C) Rockchip Electronics Co., Ltd.
  * Author:Mark Yao <mark.yao@rock-chips.com>
  */
 
 #include <linux/cma.h>
 #include <linux/dma-buf.h>
 #include <linux/iommu.h>
-#include <linux/of_reserved_mem.h>
-#include <linux/scatterlist.h>
 #include <linux/vmalloc.h>
 
 #include <drm/drm.h>
+#include <drm/drm_fb_helper.h>
 #include <drm/drm_gem.h>
-#include <drm/drm_gem_cma_helper.h>
+#include <drm/drm_gem_dma_helper.h>
 #include <drm/drm_prime.h>
 #include <drm/drm_vma_manager.h>
 
@@ -42,7 +41,7 @@ static int rockchip_gem_iommu_map(struct rockchip_gem_object *rk_obj)
 
 	ret = iommu_map_sgtable(private->domain, rk_obj->dma_addr, rk_obj->sgt,
 				prot);
-	if (ret < rk_obj->base.size) {
+	if (ret < (ssize_t)rk_obj->base.size) {
 		DRM_ERROR("failed to map buffer: size=%zd request_size=%zd\n",
 			  ret, rk_obj->base.size);
 		ret = -ENOMEM;
@@ -201,41 +200,18 @@ static void rockchip_gem_free_dma(struct rockchip_gem_object *rk_obj)
 {
 	struct drm_gem_object *obj = &rk_obj->base;
 	struct drm_device *drm = obj->dev;
+	struct rockchip_drm_private *priv = drm->dev_private;
+
+	if (priv->framebuffer_sg &&
+	    rk_obj->dma_addr == sg_dma_address(priv->framebuffer_sg->sgl))
+		return;
 
 	dma_free_attrs(drm->dev, obj->size, rk_obj->kvaddr, rk_obj->dma_addr,
 		       rk_obj->dma_attrs);
 }
 
-static void rockchip_gem_free_reserved(struct rockchip_gem_object *rk_obj)
-{
-	struct drm_device *drm = rk_obj->base.dev;
-	struct rockchip_drm_private *private = drm->dev_private;
-
-	if (rk_obj->pages) {
-		if (rk_obj->kvaddr)
-			vunmap(rk_obj->kvaddr);
-		if (private->domain)
-			rockchip_gem_iommu_unmap(rk_obj);
-		if (rk_obj->sgt) {
-			sg_free_table(rk_obj->sgt);
-			kfree(rk_obj->sgt);
-		}
-#ifdef CONFIG_CMA
-		if (rk_obj->cma)
-			cma_release(rk_obj->cma, rk_obj->pages[0],
-				    rk_obj->num_pages);
-#endif
-		kfree(rk_obj->pages);
-	}
-}
-
 static void rockchip_gem_free_buf(struct rockchip_gem_object *rk_obj)
 {
-	if (rk_obj->flags & ROCKCHIP_GEM_FLAG_RESERVED) {
-		rockchip_gem_free_reserved(rk_obj);
-		return;
-	}
-
 	if (rk_obj->pages)
 		rockchip_gem_free_iommu(rk_obj);
 	else
@@ -270,45 +246,8 @@ static int rockchip_drm_gem_object_mmap(struct drm_gem_object *obj,
 {
 	int ret;
 	struct rockchip_gem_object *rk_obj = to_rockchip_obj(obj);
-
-	/*
-	 * We allocated a struct page table for rk_obj, so clear
-	 * VM_PFNMAP flag that was set by drm_gem_mmap_obj()/drm_gem_mmap().
-	 */
-	vma->vm_flags &= ~VM_PFNMAP;
-
-	if (rk_obj->pages)
-		ret = rockchip_drm_gem_object_mmap_iommu(obj, vma);
-	else
-		ret = rockchip_drm_gem_object_mmap_dma(obj, vma);
-
-	if (ret)
-		drm_gem_vm_close(vma);
-
-	return ret;
-}
-
-int rockchip_gem_mmap_buf(struct drm_gem_object *obj,
-			  struct vm_area_struct *vma)
-{
-	int ret;
-
-	ret = drm_gem_mmap_obj(obj, obj->size, vma);
-	if (ret)
-		return ret;
-
-	return rockchip_drm_gem_object_mmap(obj, vma);
-}
-
-/* drm driver mmap file operations */
-int rockchip_gem_mmap(struct file *filp, struct vm_area_struct *vma)
-{
-	struct drm_gem_object *obj;
-	int ret;
-
-	ret = drm_gem_mmap(filp, vma);
-	if (ret)
-		return ret;
+	struct drm_device *drm = obj->dev;
+	struct rockchip_drm_private *priv = drm->dev_private;
 
 	/*
 	 * Set vm_pgoff (used as a fake buffer offset by DRM) to 0 and map the
@@ -316,9 +255,47 @@ int rockchip_gem_mmap(struct file *filp, struct vm_area_struct *vma)
 	 */
 	vma->vm_pgoff = 0;
 
-	obj = vma->vm_private_data;
+	/*
+	 * We allocated a struct page table for rk_obj, so clear
+	 * VM_PFNMAP flag that was set by drm_gem_mmap_obj()/drm_gem_mmap().
+	 */
+	vm_flags_mod(vma, VM_IO | VM_DONTEXPAND | VM_DONTDUMP, VM_PFNMAP);
 
-	return rockchip_drm_gem_object_mmap(obj, vma);
+	vma->vm_page_prot = pgprot_writecombine(vm_get_page_prot(vma->vm_flags));
+	vma->vm_page_prot = pgprot_decrypted(vma->vm_page_prot);
+
+	if (priv->framebuffer_sg &&
+	    rk_obj->dma_addr == sg_dma_address(priv->framebuffer_sg->sgl)) {
+		unsigned long uaddr = vma->vm_start;
+		unsigned long usize = vma->vm_end - vma->vm_start;
+		struct sg_page_iter sg_iter;
+
+		for_each_sg_page(priv->framebuffer_sg->sgl, &sg_iter,
+				 priv->framebuffer_sg->nents, 0) {
+			if (!usize)
+				break;
+
+			ret = vm_insert_page(vma, uaddr,
+					     sg_page_iter_page(&sg_iter));
+			if (ret) {
+				dev_err(drm->dev,
+					"Remapping memory failed: %d\n", ret);
+				return ret;
+			}
+
+			uaddr += PAGE_SIZE;
+			usize -= PAGE_SIZE;
+		}
+
+		return 0;
+	}
+
+	if (rk_obj->pages)
+		ret = rockchip_drm_gem_object_mmap_iommu(obj, vma);
+	else
+		ret = rockchip_drm_gem_object_mmap_dma(obj, vma);
+
+	return ret;
 }
 
 static void rockchip_gem_release_object(struct rockchip_gem_object *rk_obj)
@@ -332,7 +309,8 @@ static const struct drm_gem_object_funcs rockchip_gem_object_funcs = {
 	.get_sg_table = rockchip_gem_prime_get_sg_table,
 	.vmap = rockchip_gem_prime_vmap,
 	.vunmap	= rockchip_gem_prime_vunmap,
-	.vm_ops = &drm_gem_cma_vm_ops,
+	.mmap = rockchip_drm_gem_object_mmap,
+	.vm_ops = &drm_gem_dma_vm_ops,
 };
 
 static struct rockchip_gem_object *
@@ -378,132 +356,76 @@ err_free_rk_obj:
 	return ERR_PTR(ret);
 }
 
-#ifdef CONFIG_CMA
-static struct rockchip_gem_object *
-rockchip_gem_create_reserved_object(struct drm_device *drm, phys_addr_t phys,
-				    size_t size, bool alloc_kmap)
-{
-	struct rockchip_drm_private *private = drm->dev_private;
-	struct rockchip_gem_object *rk_obj;
-	unsigned long num_pages;
-	int ret, i;
-
-	if (!PAGE_ALIGNED(phys) || !PAGE_ALIGNED(size))
-		return ERR_PTR(-EINVAL);
-
-	rk_obj = rockchip_gem_alloc_object(drm, size);
-	if (IS_ERR(rk_obj))
-		return rk_obj;
-
-	rk_obj->flags |= ROCKCHIP_GEM_FLAG_RESERVED;
-	rk_obj->dma_addr = phys;
-	rk_obj->size = size;
-
-	num_pages = size >> PAGE_SHIFT;
-	rk_obj->pages = kcalloc(num_pages, sizeof(*rk_obj->pages), GFP_KERNEL);
-	if (!rk_obj->pages) {
-		ret = -ENOMEM;
-		goto err_free_rk_obj;
-	}
-
-	for (i = 0; i < num_pages; i++)
-		rk_obj->pages[i] = phys_to_page(phys + (i << PAGE_SHIFT));
-	rk_obj->num_pages = num_pages;
-
-	if (!private->domain)
-		goto map_kernel;
-
-	rk_obj->sgt = kzalloc(sizeof(*rk_obj->sgt), GFP_KERNEL);
-	if (!rk_obj->sgt) {
-		ret = -ENOMEM;
-		goto err_free_pages;
-	}
-
-	ret = sg_alloc_table(rk_obj->sgt, 1, GFP_KERNEL);
-	if (ret)
-		goto err_free_sgt;
-
-	sg_set_page(rk_obj->sgt->sgl, phys_to_page(phys), size, 0);
-
-	ret = rockchip_gem_iommu_map(rk_obj);
-	if (ret)
-		goto err_free_table;
-
-map_kernel:
-	if (alloc_kmap) {
-		rk_obj->kvaddr = vmap(rk_obj->pages, rk_obj->num_pages, VM_MAP,
-				      pgprot_writecombine(PAGE_KERNEL));
-		if (!rk_obj->kvaddr) {
-			ret = -ENOMEM;
-			if (private->domain)
-				goto err_unmap;
-			goto err_free_pages;
-		}
-	}
-
-	return rk_obj;
-
-err_unmap:
-	rockchip_gem_iommu_unmap(rk_obj);
-err_free_table:
-	sg_free_table(rk_obj->sgt);
-err_free_sgt:
-	kfree(rk_obj->sgt);
-err_free_pages:
-	kfree(rk_obj->pages);
-err_free_rk_obj:
-	rockchip_gem_release_object(rk_obj);
-	return ERR_PTR(ret);
-}
-#endif
-
 struct rockchip_gem_object *
-rockchip_gem_create_framebuffer(struct drm_device *drm, unsigned int size)
+	rockchip_gem_create_framebuffer(struct drm_device *drm,
+					unsigned int size)
 {
-#ifdef CONFIG_CMA
-	struct device_node *node;
-	struct reserved_mem *rmem;
+	struct rockchip_drm_private *priv = drm->dev_private;
+	struct dma_buf_attachment attach = { };
+	struct dma_buf dmabuf = { };
 	struct rockchip_gem_object *rk_obj;
-	struct page *pages;
-	unsigned long num_pages;
-	phys_addr_t phys;
+	struct drm_gem_object *obj;
+	struct scatterlist *sgl;
+	struct sg_page_iter sg_iter;
+	struct page **pages;
+	unsigned int i, sg_size = 0;
+	int npages;
 
-	node = of_parse_phandle(drm->dev->of_node, "memory-region", 0);
-	if (!node)
-		goto alloc_normal;
+	if (!priv->framebuffer_sg)
+		return rockchip_gem_create_object(drm, size, false);
 
-	if (!of_device_is_compatible(node, "rockchip,framebuffer-memory")) {
-		of_node_put(node);
-		goto alloc_normal;
+	npages = 0;
+	for_each_sg(priv->framebuffer_sg->sgl, sgl,
+		    priv->framebuffer_sg->nents, i) {
+		npages += PAGE_ALIGN(sgl->length) >> PAGE_SHIFT;
+		sg_size += sgl->length;
 	}
 
-	rmem = of_reserved_mem_lookup(node);
-	of_node_put(node);
-	if (!rmem || !rmem->priv || rmem->size < size)
-		goto alloc_normal;
+	if (sg_size < size) {
+		if (sg_size)
+			dev_err(drm->dev,
+				"reserved framebuffer is too small: have %zu, requested %u\n",
+				sg_size, size);
 
-	/* The vendor framebuffer owns the whole CMA area, including padding. */
-	num_pages = PFN_UP(rmem->size);
-	pages = cma_alloc(rmem->priv, num_pages, 1, false);
+		return rockchip_gem_create_object(drm, size, false);
+	}
+
+	dev_info(drm->dev, "framebugger sg_size=%u size=%u\n", sg_size, size);
+
+	dmabuf.size = sg_size;
+	attach.dmabuf = &dmabuf;
+
+	obj = rockchip_gem_prime_import_sg_table(drm, &attach,
+						 priv->framebuffer_sg);
+	if (IS_ERR(obj))
+		return ERR_CAST(obj);
+
+	rk_obj = to_rockchip_obj(obj);
+
+	pages = vmalloc(npages * sizeof(*pages));
 	if (!pages)
-		goto alloc_normal;
+		goto err_free_rk_obj;
 
-	phys = page_to_phys(pages);
-	rk_obj = rockchip_gem_create_reserved_object(drm, phys, rmem->size, true);
-	if (IS_ERR(rk_obj)) {
-		cma_release(rmem->priv, pages, num_pages);
-		return rk_obj;
-	}
+	i = 0;
+	for_each_sg_page(priv->framebuffer_sg->sgl, &sg_iter,
+			 priv->framebuffer_sg->nents, 0)
+		pages[i++] = sg_page_iter_page(&sg_iter);
 
-	rk_obj->cma = rmem->priv;
-	if (IS_ENABLED(CONFIG_FB_VERBOSE_LOG))
-		DRM_INFO("fbdev CMA allocation phys=%pa size=%zu pages=%lu\n",
-			 &phys, rk_obj->base.size, num_pages);
+	rk_obj->kvaddr = vmap(pages, i, 0, pgprot_writecombine(PAGE_KERNEL));
+	kvfree(pages);
+	if (!rk_obj->kvaddr)
+		dev_warn(drm->dev, "failed to map framebuffer into kernel\n");
+
 	return rk_obj;
 
-alloc_normal:
-#endif
-	return rockchip_gem_create_object(drm, size, true);
+err_free_rk_obj:
+	if (priv->domain)
+		rockchip_gem_iommu_unmap(rk_obj);
+	else
+		dma_unmap_sg(drm->dev, rk_obj->sgt->sgl, rk_obj->sgt->nents,
+			     DMA_BIDIRECTIONAL);
+	kfree(rk_obj);
+	return ERR_PTR(-ENOMEM);
 }
 
 /*
@@ -516,7 +438,7 @@ void rockchip_gem_free_object(struct drm_gem_object *obj)
 	struct rockchip_drm_private *private = drm->dev_private;
 	struct rockchip_gem_object *rk_obj = to_rockchip_obj(obj);
 
-	if (obj->import_attach) {
+	if (drm_gem_is_imported(obj)) {
 		if (private->domain) {
 			rockchip_gem_iommu_unmap(rk_obj);
 		} else {
@@ -545,9 +467,15 @@ rockchip_gem_create_with_handle(struct drm_file *file_priv,
 {
 	struct rockchip_gem_object *rk_obj;
 	struct drm_gem_object *obj;
+	bool is_framebuffer;
 	int ret;
 
-	rk_obj = rockchip_gem_create_object(drm, size, false);
+	is_framebuffer = drm->fb_helper && file_priv == drm->fb_helper->client.file;
+
+	if (is_framebuffer)
+		rk_obj = rockchip_gem_create_framebuffer(drm, size);
+	else
+		rk_obj = rockchip_gem_create_object(drm, size, is_framebuffer);
 	if (IS_ERR(rk_obj))
 		return ERR_CAST(rk_obj);
 
@@ -608,6 +536,7 @@ struct sg_table *rockchip_gem_prime_get_sg_table(struct drm_gem_object *obj)
 {
 	struct rockchip_gem_object *rk_obj = to_rockchip_obj(obj);
 	struct drm_device *drm = obj->dev;
+	struct rockchip_drm_private *priv = drm->dev_private;
 	struct sg_table *sgt;
 	int ret;
 
@@ -617,6 +546,23 @@ struct sg_table *rockchip_gem_prime_get_sg_table(struct drm_gem_object *obj)
 	sgt = kzalloc(sizeof(*sgt), GFP_KERNEL);
 	if (!sgt)
 		return ERR_PTR(-ENOMEM);
+
+	if (priv->framebuffer_sg &&
+	    rk_obj->dma_addr == sg_dma_address(priv->framebuffer_sg->sgl)) {
+		struct scatterlist *sgl, *orig_sgl;
+
+		if (sg_alloc_table(sgt, priv->framebuffer_sg->nents, GFP_KERNEL))
+			return ERR_PTR(-ENOMEM);
+
+		for (sgl = sgt->sgl, orig_sgl = priv->framebuffer_sg->sgl;
+		     orig_sgl;
+		     sgl = sg_next(sgl), orig_sgl = sg_next(orig_sgl)) {
+			*sgl = *orig_sgl;
+		}
+
+		sgt->nents = priv->framebuffer_sg->nents;
+		return sgt;
+	}
 
 	ret = dma_get_sgtable_attrs(drm->dev, sgt, rk_obj->kvaddr,
 				    rk_obj->dma_addr, obj->size,
@@ -691,34 +637,128 @@ err_free_rk_obj:
 	return ERR_PTR(ret);
 }
 
-int rockchip_gem_prime_vmap(struct drm_gem_object *obj, struct dma_buf_map *map)
+int rockchip_gem_prime_vmap(struct drm_gem_object *obj, struct iosys_map *map)
 {
 	struct rockchip_gem_object *rk_obj = to_rockchip_obj(obj);
 
 	if (rk_obj->pages) {
-		void *vaddr = vmap(rk_obj->pages, rk_obj->num_pages, VM_MAP,
-				  pgprot_writecombine(PAGE_KERNEL));
+		void *vaddr;
+
+		if (rk_obj->kvaddr)
+			vaddr = rk_obj->kvaddr;
+		else
+			vaddr = vmap(rk_obj->pages, rk_obj->num_pages, VM_MAP,
+				     pgprot_writecombine(PAGE_KERNEL));
+
 		if (!vaddr)
 			return -ENOMEM;
-		dma_buf_map_set_vaddr(map, vaddr);
+		iosys_map_set_vaddr(map, vaddr);
 		return 0;
 	}
 
 	if (rk_obj->dma_attrs & DMA_ATTR_NO_KERNEL_MAPPING)
 		return -ENOMEM;
-	dma_buf_map_set_vaddr(map, rk_obj->kvaddr);
+	iosys_map_set_vaddr(map, rk_obj->kvaddr);
 
 	return 0;
 }
 
-void rockchip_gem_prime_vunmap(struct drm_gem_object *obj, struct dma_buf_map *map)
+void rockchip_gem_prime_vunmap(struct drm_gem_object *obj,
+			       struct iosys_map *map)
 {
 	struct rockchip_gem_object *rk_obj = to_rockchip_obj(obj);
 
 	if (rk_obj->pages) {
-		vunmap(map->vaddr);
+		if (map->vaddr != rk_obj->kvaddr)
+			vunmap(map->vaddr);
 		return;
 	}
 
 	/* Nothing to do if allocated by DMA mapping API. */
 }
+
+#ifdef CONFIG_OF_RESERVED_MEM
+#include <linux/of.h>
+#include <linux/of_fdt.h>
+#include <linux/of_reserved_mem.h>
+
+static int rockchip_framebuffer_rmem_device_init(struct reserved_mem *rmem,
+						 struct device *dev)
+{
+	struct drm_device *drm = dev_get_drvdata(dev);
+	struct rockchip_drm_private *priv = drm->dev_private;
+	struct cma *cma = rmem->priv;
+	struct sg_table *sg;
+	struct page *page;
+	unsigned int count;
+
+	count = PFN_UP(rmem->size);
+	page = cma_alloc(cma, count, 1, false);
+	if (!page) {
+		pr_err("%s: cma_alloc failed!\n", __func__);
+		return -ENOMEM;
+	}
+
+	sg = kzalloc(sizeof(*sg), GFP_KERNEL);
+	if (!sg)
+		return -ENOMEM;
+
+	if (sg_alloc_table(sg, 1, GFP_KERNEL))
+		return -ENOMEM;
+
+	pr_info("%s: initializing with base address %pad size=%pad\n",
+		__func__, &rmem->base, &rmem->size);
+
+	sg_init_table(sg->sgl, 1);
+	sg_set_page(sg->sgl, page, rmem->size, 0);
+
+	priv->framebuffer_sg = sg;
+	priv->framebuffer_page = page;
+	priv->framebuffer_count = count;
+	return 0;
+}
+
+static void rockchip_framebuffer_rmem_device_release(struct reserved_mem *rmem,
+						     struct device *dev)
+{
+	struct drm_device *drm = dev_get_drvdata(dev);
+	struct rockchip_drm_private *priv = drm->dev_private;
+
+	sg_free_table(priv->framebuffer_sg);
+	kfree(priv->framebuffer_sg);
+	priv->framebuffer_sg = NULL;
+
+	cma_release(rmem->priv, priv->framebuffer_page, priv->framebuffer_count);
+}
+
+static const struct reserved_mem_ops rockchip_framebuffer_rmem_ops = {
+	.device_init	= rockchip_framebuffer_rmem_device_init,
+	.device_release	= rockchip_framebuffer_rmem_device_release,
+};
+
+static int __init rockchip_framebuffer_setup(struct reserved_mem *rmem)
+{
+	unsigned long node = rmem->fdt_node;
+	struct cma *cma;
+	int err;
+
+	if (of_get_flat_dt_prop(node, "reusable", NULL))
+		return -EINVAL;
+
+
+	err = cma_init_reserved_mem(rmem->base, rmem->size, 0,
+				    "framebuffer", &cma);
+	if (err) {
+		pr_err("%s: unable to setup CMA: %d\n", __func__, err);
+		return err;
+	}
+
+	rmem->ops = &rockchip_framebuffer_rmem_ops;
+	rmem->priv = cma;
+
+	return 0;
+}
+
+RESERVEDMEM_OF_DECLARE(rockchip_framebuffer, "rockchip,framebuffer-memory",
+		       rockchip_framebuffer_setup);
+#endif

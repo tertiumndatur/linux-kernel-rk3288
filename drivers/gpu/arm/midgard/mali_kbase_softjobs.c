@@ -386,7 +386,7 @@ void kbasep_complete_triggered_soft_events(struct kbase_context *kctx, u64 evt)
 	}
 
 	if (cancel_timer)
-		del_timer(&kctx->soft_job_timeout);
+		timer_delete(&kctx->soft_job_timeout);
 	spin_unlock_irqrestore(&kctx->waiting_soft_jobs_lock, lflags);
 }
 
@@ -503,7 +503,7 @@ static void kbase_fence_debug_timeout(struct kbase_jd_atom *katom)
 
 void kbasep_soft_job_timeout_worker(struct timer_list *t)
 {
-	struct kbase_context *kctx = from_timer(kctx, t, soft_job_timeout);
+	struct kbase_context *kctx = timer_container_of(kctx, t, soft_job_timeout);
 	u32 timeout_ms = (u32)atomic_read(
 			&kctx->kbdev->js_data.soft_job_timeout_ms);
 	struct timer_list *timer = &kctx->soft_job_timeout;

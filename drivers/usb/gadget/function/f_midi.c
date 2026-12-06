@@ -22,7 +22,6 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/device.h>
-#include <linux/kfifo.h>
 #include <linux/spinlock.h>
 
 #include <sound/core.h>
@@ -30,14 +29,16 @@
 #include <sound/rawmidi.h>
 
 #include <linux/usb/ch9.h>
+#include <linux/usb/func_utils.h>
 #include <linux/usb/gadget.h>
+#include <linux/usb/gadget_configfs.h>
 #include <linux/usb/audio.h>
 #include <linux/usb/midi.h>
 
-#include "u_f.h"
 #include "u_midi.h"
 
 MODULE_AUTHOR("Ben Williamson");
+MODULE_DESCRIPTION("USB MIDI class function driver");
 MODULE_LICENSE("GPL v2");
 
 static const char f_midi_shortname[] = "f_midi";
@@ -93,13 +94,22 @@ struct f_midi {
 	int index;
 	char *id;
 	unsigned int buflen, qlen;
-	/* This fifo is used as a buffer ring for pre-allocated IN usb_requests */
-	DECLARE_KFIFO_PTR(in_req_fifo, struct usb_request *);
+	/* This list is used as a buffer ring for pre-allocated IN usb_requests */
+	struct list_head in_req_list;
 	spinlock_t transmit_lock;
 	unsigned int in_last_port;
 	unsigned char free_ref;
 
-	struct gmidi_in_port	in_ports_array[/* in_ports */];
+	unsigned char *in_buffer;
+
+	struct work_struct out_work;
+	/* OUT usb_requests awaiting processing */
+	struct list_head out_queue;
+	spinlock_t receive_lock;
+	/* If we consumed part of a request before blocking, this is the offset. */
+	unsigned int out_req_offset;
+
+	struct gmidi_in_port	in_ports_array[] __counted_by(in_ports);
 };
 
 static inline struct f_midi *func_to_midi(struct usb_function *f)
@@ -205,23 +215,13 @@ static struct usb_ms_endpoint_descriptor_16 ms_in_desc = {
 	/* .baAssocJackID =	DYNAMIC */
 };
 
-/* string IDs are assigned dynamically */
-
-#define STRING_FUNC_IDX			0
-
-static struct usb_string midi_string_defs[] = {
-	[STRING_FUNC_IDX].s = "MIDI function",
-	{  } /* end of list */
+static struct usb_string default_strings_fn[] = {
+	[MIDI_STR_INTERFACE].s = CONFIG_USB_CONFIGFS_F_MIDI_AC_IF_NAME,
 };
 
-static struct usb_gadget_strings midi_stringtab = {
-	.language	= 0x0409,	/* en-us */
-	.strings	= midi_string_defs,
-};
-
-static struct usb_gadget_strings *midi_strings[] = {
-	&midi_stringtab,
-	NULL,
+static struct usb_gadget_strings default_str_fn = {
+	.language = 0x0409,	/* en-us */
+	.strings = default_strings_fn,
 };
 
 static inline struct usb_request *midi_alloc_ep_req(struct usb_ep *ep,
@@ -237,33 +237,104 @@ static const uint8_t f_midi_cin_length[] = {
 /*
  * Receives a chunk of MIDI data.
  */
-static void f_midi_read_data(struct usb_ep *ep, int cable,
-			     uint8_t *data, int length)
+static int f_midi_read_data(struct f_midi *midi, int cable,
+			    uint8_t *data, int length)
 {
-	struct f_midi *midi = ep->driver_data;
 	struct snd_rawmidi_substream *substream = midi->out_substream[cable];
 
 	if (!substream)
 		/* Nobody is listening - throw it on the floor. */
-		return;
+		return length;
 
 	if (!test_bit(cable, &midi->out_triggered))
-		return;
+		return length;
 
-	snd_rawmidi_receive(substream, data, length);
+	return snd_rawmidi_receive(substream, data, length);
 }
 
-static void f_midi_handle_out_data(struct usb_ep *ep, struct usb_request *req)
+static int f_midi_handle_out_data(struct f_midi *midi, struct usb_request *req)
 {
+	unsigned int start = midi->out_req_offset & ~3U;
+	unsigned int adj = midi->out_req_offset & 3U;
 	unsigned int i;
 	u8 *buf = req->buf;
 
-	for (i = 0; i + 3 < req->actual; i += 4)
+	for (i = start; i + 3 < req->actual; i += 4, adj = 0) {
 		if (buf[i] != 0) {
 			int cable = buf[i] >> 4;
 			int length = f_midi_cin_length[buf[i] & 0x0f];
-			f_midi_read_data(ep, cable, &buf[i + 1], length);
+			int count;
+
+			count = f_midi_read_data(midi, cable, &buf[i + 1 + adj],
+						 length - adj);
+			if (count < 0)
+				continue;
+
+			count += adj;
+			if (count < length)
+				return i + count;
 		}
+	}
+
+	return i;
+}
+
+static void f_midi_receive(struct f_midi *midi)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&midi->receive_lock, flags);
+
+	while (!list_empty(&midi->out_queue)) {
+		struct usb_request *req;
+		int status;
+
+		req = list_first_entry(&midi->out_queue, struct usb_request, list);
+		list_del(&req->list);
+
+		spin_unlock_irqrestore(&midi->receive_lock, flags);
+
+		status = f_midi_handle_out_data(midi, req);
+
+		spin_lock_irqsave(&midi->receive_lock, flags);
+
+		if (status < req->actual) {
+			/* Failed to fully process req, put it back in the queue */
+			midi->out_req_offset = status;
+			list_add(&req->list, &midi->out_queue);
+			break;
+		}
+
+		midi->out_req_offset = 0;
+
+		status = usb_ep_queue(midi->out_ep, req, GFP_ATOMIC);
+		if (status) {
+			ERROR(midi, "kill %s: resubmit %d bytes --> %d\n",
+				    midi->out_ep->name, req->length, status);
+			usb_ep_set_halt(midi->out_ep);
+			/* FIXME: recover later ... somehow */
+		}
+	}
+
+	spin_unlock_irqrestore(&midi->receive_lock, flags);
+}
+
+static void f_midi_out_work(struct work_struct *work)
+{
+	struct f_midi *midi = container_of(work, struct f_midi, out_work);
+
+	f_midi_receive(midi);
+}
+
+static void f_midi_handle_out(struct f_midi *midi, struct usb_request *req)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&midi->receive_lock, flags);
+	list_add_tail(&req->list, &midi->out_queue);
+	spin_unlock_irqrestore(&midi->receive_lock, flags);
+
+	queue_work(system_highpri_wq, &midi->out_work);
 }
 
 static void
@@ -277,15 +348,14 @@ f_midi_complete(struct usb_ep *ep, struct usb_request *req)
 	case 0:			 /* normal completion */
 		if (ep == midi->out_ep) {
 			/* We received stuff. req is queued again, below */
-			f_midi_handle_out_data(ep, req);
+			f_midi_handle_out(midi, req);
 		} else if (ep == midi->in_ep) {
 			/* Our transmit completed. See if there's more to go.
 			 * f_midi_transmit eats req, don't queue it again. */
 			req->length = 0;
-			f_midi_transmit(midi);
-			return;
+			queue_work(system_highpri_wq, &midi->work);
 		}
-		break;
+		return;
 
 	/* this endpoint is normally active while we're configured */
 	case -ECONNABORTED:	/* hardware forced ep reset */
@@ -294,11 +364,12 @@ f_midi_complete(struct usb_ep *ep, struct usb_request *req)
 		VDBG(cdev, "%s gone (%d), %d/%d\n", ep->name, status,
 				req->actual, req->length);
 		if (ep == midi->out_ep) {
-			f_midi_handle_out_data(ep, req);
-			/* We don't need to free IN requests because it's handled
-			 * by the midi->in_req_fifo. */
-			free_ep_req(ep, req);
+			if (req->actual)
+				f_midi_handle_out(midi, req);
+			else
+				free_ep_req(ep, req);
 		}
+		/* IN requests are freed by midi->in_req_list. */
 		return;
 
 	case -EOVERFLOW:	/* buffer overrun on read means that
@@ -379,7 +450,7 @@ static int f_midi_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
 		return err;
 
 	/* pre-allocate write usb requests to use on f_midi_transmit. */
-	while (kfifo_avail(&midi->in_req_fifo)) {
+	for (i = 0; i < midi->qlen; i++) {
 		struct usb_request *req =
 			midi_alloc_ep_req(midi->in_ep, midi->buflen);
 
@@ -389,7 +460,7 @@ static int f_midi_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
 		req->length = 0;
 		req->complete = f_midi_complete;
 
-		kfifo_put(&midi->in_req_fifo, req);
+		list_add_tail(&req->list, &midi->in_req_list);
 	}
 
 	/* allocate a bunch of read buffers and queue them all at once. */
@@ -429,9 +500,23 @@ static void f_midi_disable(struct usb_function *f)
 	usb_ep_disable(midi->in_ep);
 	usb_ep_disable(midi->out_ep);
 
+	cancel_work_sync(&midi->work);
+
 	/* release IN requests */
-	while (kfifo_get(&midi->in_req_fifo, &req))
+	while (!list_empty(&midi->in_req_list)) {
+		req = list_first_entry(&midi->in_req_list, struct usb_request, list);
+		list_del(&req->list);
 		free_ep_req(midi->in_ep, req);
+	}
+
+	cancel_work_sync(&midi->out_work);
+
+	/* release OUT requests */
+	while (!list_empty(&midi->out_queue)) {
+		req = list_first_entry(&midi->out_queue, struct usb_request, list);
+		list_del(&req->list);
+		free_ep_req(midi->out_ep, req);
+	}
 
 	f_midi_drop_out_substreams(midi);
 }
@@ -606,19 +691,18 @@ static void f_midi_transmit_byte(struct usb_request *req,
 static int f_midi_do_transmit(struct f_midi *midi, struct usb_ep *ep)
 {
 	struct usb_request *req = NULL;
-	unsigned int len, i;
+	unsigned int i;
+	int port_counts[MAX_PORTS] = { 0 };
+	int max_peek = midi->buflen - (midi->buflen / 4);
 	bool active = false;
 	int err;
 
-	/*
-	 * We peek the request in order to reuse it if it fails to enqueue on
-	 * its endpoint
-	 */
-	len = kfifo_peek(&midi->in_req_fifo, &req);
-	if (len != 1) {
+	if (list_empty(&midi->in_req_list)) {
 		ERROR(midi, "%s: Couldn't get usb request\n", __func__);
 		return -1;
 	}
+
+	req = list_first_entry(&midi->in_req_list, struct usb_request, list);
 
 	/*
 	 * If buffer overrun, then we ignore this transmission.
@@ -632,18 +716,20 @@ static int f_midi_do_transmit(struct f_midi *midi, struct usb_ep *ep)
 	for (i = midi->in_last_port; i < midi->in_ports; ++i) {
 		struct gmidi_in_port *port = midi->in_ports_array + i;
 		struct snd_rawmidi_substream *substream = port->substream;
+		unsigned char *b = midi->in_buffer;
+		int count;
 
 		if (!port->active || !substream)
 			continue;
 
+		count = snd_rawmidi_transmit_peek(substream, b, max_peek);
 		while (req->length + 3 < midi->buflen) {
-			uint8_t b;
-
-			if (snd_rawmidi_transmit(substream, &b, 1) != 1) {
+			if (!count--) {
 				port->active = 0;
 				break;
 			}
-			f_midi_transmit_byte(req, port, b);
+			f_midi_transmit_byte(req, port, *b++);
+			port_counts[i]++;
 		}
 
 		active = !!port->active;
@@ -660,10 +746,19 @@ static int f_midi_do_transmit(struct f_midi *midi, struct usb_ep *ep)
 		ERROR(midi, "%s failed to queue req: %d\n",
 		      midi->in_ep->name, err);
 		req->length = 0; /* Re-use request next time. */
+
+		return err;
 	} else {
 		/* Upon success, put request at the back of the queue. */
-		kfifo_skip(&midi->in_req_fifo);
-		kfifo_put(&midi->in_req_fifo, req);
+		list_rotate_left(&midi->in_req_list);
+
+		for (i = 0; i < midi->in_ports; i++) {
+			struct gmidi_in_port *port = midi->in_ports_array + i;
+			struct snd_rawmidi_substream *substream = port->substream;
+
+			if (port_counts[i])
+				snd_rawmidi_transmit_ack(substream, port_counts[i]);
+		}
 	}
 
 done:
@@ -774,6 +869,13 @@ static void f_midi_out_trigger(struct snd_rawmidi_substream *substream, int up)
 		clear_bit(substream->number, &midi->out_triggered);
 }
 
+static void f_midi_out_space_available(struct snd_rawmidi_substream *substream)
+{
+	struct f_midi *midi = substream->rmidi->private_data;
+
+	queue_work(system_highpri_wq, &midi->out_work);
+}
+
 static const struct snd_rawmidi_ops gmidi_in_ops = {
 	.open = f_midi_in_open,
 	.close = f_midi_in_close,
@@ -783,7 +885,8 @@ static const struct snd_rawmidi_ops gmidi_in_ops = {
 static const struct snd_rawmidi_ops gmidi_out_ops = {
 	.open = f_midi_out_open,
 	.close = f_midi_out_close,
-	.trigger = f_midi_out_trigger
+	.trigger = f_midi_out_trigger,
+	.space_available = f_midi_out_space_available,
 };
 
 static inline void f_midi_unregister_card(struct f_midi *midi)
@@ -818,9 +921,9 @@ static int f_midi_register_card(struct f_midi *midi)
 		goto fail;
 	}
 
-	strcpy(card->driver, f_midi_longname);
-	strcpy(card->longname, f_midi_longname);
-	strcpy(card->shortname, f_midi_shortname);
+	strscpy(card->driver, f_midi_longname);
+	strscpy(card->longname, f_midi_longname);
+	strscpy(card->shortname, f_midi_shortname);
 
 	/* Set up rawmidi */
 	snd_component_add(card, "MIDI");
@@ -832,7 +935,7 @@ static int f_midi_register_card(struct f_midi *midi)
 	}
 	midi->rmidi = rmidi;
 	midi->in_last_port = 0;
-	strcpy(rmidi->name, card->shortname);
+	strscpy(rmidi->name, card->shortname);
 	rmidi->info_flags = SNDRV_RAWMIDI_INFO_OUTPUT |
 			    SNDRV_RAWMIDI_INFO_INPUT |
 			    SNDRV_RAWMIDI_INFO_DUPLEX;
@@ -864,6 +967,12 @@ fail:
 
 /* MIDI function driver setup/binding */
 
+/*
+ * HACK: copied from usb/gadget/configfs.c since this is required by
+ *       GS_STRINGS_RW.
+ */
+#define MAX_USB_STRING_LANGS 2
+
 static int f_midi_bind(struct usb_configuration *c, struct usb_function *f)
 {
 	struct usb_descriptor_header **midi_function;
@@ -871,10 +980,14 @@ static int f_midi_bind(struct usb_configuration *c, struct usb_function *f)
 	struct usb_midi_in_jack_descriptor jack_in_emb_desc[MAX_PORTS];
 	struct usb_midi_out_jack_descriptor_1 jack_out_ext_desc[MAX_PORTS];
 	struct usb_midi_out_jack_descriptor_1 jack_out_emb_desc[MAX_PORTS];
+	struct usb_gadget_strings *gstrings[MAX_USB_STRING_LANGS + 1];
 	struct usb_composite_dev *cdev = c->cdev;
 	struct f_midi *midi = func_to_midi(f);
+	struct f_midi_opts *opts;
 	struct usb_string *us;
 	int status, n, jack = 1, i = 0, endpoint_descriptor_index = 0;
+
+	opts = container_of(f->fi, struct f_midi_opts, func_inst);
 
 	midi->gadget = cdev->gadget;
 	INIT_WORK(&midi->work, f_midi_in_work);
@@ -882,14 +995,31 @@ static int f_midi_bind(struct usb_configuration *c, struct usb_function *f)
 	if (status < 0)
 		goto fail_register;
 
+	if (list_empty(&opts->string_list)) {
+		gstrings[0] = &default_str_fn;
+		gstrings[1] = NULL;
+	} else {
+		struct f_midi_strings *gs;
+		int i = 0;
+
+		list_for_each_entry(gs, &opts->string_list, list) {
+			gstrings[i] = &gs->stringtab_dev;
+			gs->stringtab_dev.strings = gs->strings;
+			gs->strings[MIDI_STR_INTERFACE].s = gs->interface;
+			i++;
+		}
+
+		gstrings[i] = NULL;
+	}
+
 	/* maybe allocate device-global string ID */
-	us = usb_gstrings_attach(c->cdev, midi_strings,
-				 ARRAY_SIZE(midi_string_defs));
+	us = usb_gstrings_attach(c->cdev, gstrings, MIDI_STR_FIRST_AVAIL_IDX);
 	if (IS_ERR(us)) {
 		status = PTR_ERR(us);
 		goto fail;
 	}
-	ac_interface_desc.iInterface = us[STRING_FUNC_IDX].id;
+	ac_interface_desc.iInterface = us[MIDI_STR_INTERFACE].id;
+	ms_interface_desc.iInterface = us[MIDI_STR_INTERFACE].id;
 
 	/* We have two interfaces, AudioControl and MIDIStreaming */
 	status = usb_interface_id(c, f);
@@ -905,6 +1035,15 @@ static int f_midi_bind(struct usb_configuration *c, struct usb_function *f)
 	midi->ms_id = status;
 
 	status = -ENODEV;
+
+	/*
+	 * Reset wMaxPacketSize with maximum packet size of FS bulk transfer before
+	 * endpoint claim. This ensures that the wMaxPacketSize does not exceed the
+	 * limit during bind retries where configured dwc3 TX/RX FIFO's maxpacket
+	 * size of 512 bytes for IN/OUT endpoints in support HS speed only.
+	 */
+	bulk_in_desc.wMaxPacketSize = cpu_to_le16(64);
+	bulk_out_desc.wMaxPacketSize = cpu_to_le16(64);
 
 	/* allocate instance-specific endpoints */
 	midi->in_ep = usb_ep_autoconfig(cdev->gadget, &bulk_in_desc);
@@ -999,11 +1138,11 @@ static int f_midi_bind(struct usb_configuration *c, struct usb_function *f)
 	}
 
 	/* configure the endpoint descriptors ... */
-	ms_out_desc.bLength = USB_DT_MS_ENDPOINT_SIZE(midi->in_ports);
-	ms_out_desc.bNumEmbMIDIJack = midi->in_ports;
+	ms_out_desc.bLength = USB_DT_MS_ENDPOINT_SIZE(midi->out_ports);
+	ms_out_desc.bNumEmbMIDIJack = midi->out_ports;
 
-	ms_in_desc.bLength = USB_DT_MS_ENDPOINT_SIZE(midi->out_ports);
-	ms_in_desc.bNumEmbMIDIJack = midi->out_ports;
+	ms_in_desc.bLength = USB_DT_MS_ENDPOINT_SIZE(midi->in_ports);
+	ms_in_desc.bNumEmbMIDIJack = midi->in_ports;
 
 	/* ... and add them to the list */
 	endpoint_descriptor_index = i;
@@ -1023,40 +1162,30 @@ static int f_midi_bind(struct usb_configuration *c, struct usb_function *f)
 	if (!f->fs_descriptors)
 		goto fail_f_midi;
 
-	if (gadget_is_dualspeed(c->cdev->gadget)) {
-		bulk_in_desc.wMaxPacketSize = cpu_to_le16(512);
-		bulk_out_desc.wMaxPacketSize = cpu_to_le16(512);
-		f->hs_descriptors = usb_copy_descriptors(midi_function);
-		if (!f->hs_descriptors)
-			goto fail_f_midi;
-	}
+	bulk_in_desc.wMaxPacketSize = cpu_to_le16(512);
+	bulk_out_desc.wMaxPacketSize = cpu_to_le16(512);
+	f->hs_descriptors = usb_copy_descriptors(midi_function);
+	if (!f->hs_descriptors)
+		goto fail_f_midi;
 
-	if (gadget_is_superspeed(c->cdev->gadget)) {
-		bulk_in_desc.wMaxPacketSize = cpu_to_le16(1024);
-		bulk_out_desc.wMaxPacketSize = cpu_to_le16(1024);
-		i = endpoint_descriptor_index;
-		midi_function[i++] = (struct usb_descriptor_header *)
-				     &bulk_out_desc;
-		midi_function[i++] = (struct usb_descriptor_header *)
-				     &bulk_out_ss_comp_desc;
-		midi_function[i++] = (struct usb_descriptor_header *)
-				     &ms_out_desc;
-		midi_function[i++] = (struct usb_descriptor_header *)
-				     &bulk_in_desc;
-		midi_function[i++] = (struct usb_descriptor_header *)
-				     &bulk_in_ss_comp_desc;
-		midi_function[i++] = (struct usb_descriptor_header *)
-				     &ms_in_desc;
-		f->ss_descriptors = usb_copy_descriptors(midi_function);
-		if (!f->ss_descriptors)
-			goto fail_f_midi;
-
-		if (gadget_is_superspeed_plus(c->cdev->gadget)) {
-			f->ssp_descriptors = usb_copy_descriptors(midi_function);
-			if (!f->ssp_descriptors)
-				goto fail_f_midi;
-		}
-	}
+	bulk_in_desc.wMaxPacketSize = cpu_to_le16(1024);
+	bulk_out_desc.wMaxPacketSize = cpu_to_le16(1024);
+	i = endpoint_descriptor_index;
+	midi_function[i++] = (struct usb_descriptor_header *)
+			     &bulk_out_desc;
+	midi_function[i++] = (struct usb_descriptor_header *)
+			     &bulk_out_ss_comp_desc;
+	midi_function[i++] = (struct usb_descriptor_header *)
+			     &ms_out_desc;
+	midi_function[i++] = (struct usb_descriptor_header *)
+			     &bulk_in_desc;
+	midi_function[i++] = (struct usb_descriptor_header *)
+			     &bulk_in_ss_comp_desc;
+	midi_function[i++] = (struct usb_descriptor_header *)
+			     &ms_in_desc;
+	f->ss_descriptors = usb_copy_descriptors(midi_function);
+	if (!f->ss_descriptors)
+		goto fail_f_midi;
 
 	kfree(midi_function);
 
@@ -1083,6 +1212,7 @@ static void midi_attr_release(struct config_item *item)
 {
 	struct f_midi_opts *opts = to_f_midi_opts(item);
 
+	WARN_ON(!list_empty(&opts->string_list));
 	usb_put_function_instance(&opts->func_inst);
 }
 
@@ -1097,7 +1227,7 @@ static ssize_t f_midi_opts_##name##_show(struct config_item *item, char *page) \
 	int result;							\
 									\
 	mutex_lock(&opts->lock);					\
-	result = sprintf(page, "%d\n", opts->name);			\
+	result = sprintf(page, "%u\n", opts->name);			\
 	mutex_unlock(&opts->lock);					\
 									\
 	return result;							\
@@ -1134,7 +1264,51 @@ end:									\
 									\
 CONFIGFS_ATTR(f_midi_opts_, name);
 
-F_MIDI_OPT(index, true, SNDRV_CARDS);
+#define F_MIDI_OPT_SIGNED(name, test_limit, limit)				\
+static ssize_t f_midi_opts_##name##_show(struct config_item *item, char *page) \
+{									\
+	struct f_midi_opts *opts = to_f_midi_opts(item);		\
+	int result;							\
+									\
+	mutex_lock(&opts->lock);					\
+	result = sprintf(page, "%d\n", opts->name);			\
+	mutex_unlock(&opts->lock);					\
+									\
+	return result;							\
+}									\
+									\
+static ssize_t f_midi_opts_##name##_store(struct config_item *item,	\
+					 const char *page, size_t len)	\
+{									\
+	struct f_midi_opts *opts = to_f_midi_opts(item);		\
+	int ret;							\
+	s32 num;							\
+									\
+	mutex_lock(&opts->lock);					\
+	if (opts->refcnt > 1) {						\
+		ret = -EBUSY;						\
+		goto end;						\
+	}								\
+									\
+	ret = kstrtos32(page, 0, &num);					\
+	if (ret)							\
+		goto end;						\
+									\
+	if (test_limit && num > limit) {				\
+		ret = -EINVAL;						\
+		goto end;						\
+	}								\
+	opts->name = num;						\
+	ret = len;							\
+									\
+end:									\
+	mutex_unlock(&opts->lock);					\
+	return ret;							\
+}									\
+									\
+CONFIGFS_ATTR(f_midi_opts_, name);
+
+F_MIDI_OPT_SIGNED(index, true, SNDRV_CARDS);
 F_MIDI_OPT(buflen, false, 0);
 F_MIDI_OPT(qlen, false, 0);
 F_MIDI_OPT(in_ports, true, MAX_PORTS);
@@ -1143,11 +1317,11 @@ F_MIDI_OPT(out_ports, true, MAX_PORTS);
 static ssize_t f_midi_opts_id_show(struct config_item *item, char *page)
 {
 	struct f_midi_opts *opts = to_f_midi_opts(item);
-	int result;
+	ssize_t result;
 
 	mutex_lock(&opts->lock);
 	if (opts->id) {
-		result = strlcpy(page, opts->id, PAGE_SIZE);
+		result = strscpy(page, opts->id, PAGE_SIZE);
 	} else {
 		page[0] = 0;
 		result = 0;
@@ -1204,6 +1378,52 @@ static const struct config_item_type midi_func_type = {
 	.ct_owner	= THIS_MODULE,
 };
 
+/* HACK: same again... */
+static int usb_string_copy(const char *s, char **s_copy)
+{
+	int ret;
+	char *str;
+	char *copy = *s_copy;
+	ret = strlen(s);
+	if (ret > 126)
+		return -EOVERFLOW;
+
+	str = kstrdup(s, GFP_KERNEL);
+	if (!str)
+		return -ENOMEM;
+	if (str[ret - 1] == '\n')
+		str[ret - 1] = '\0';
+	kfree(copy);
+	*s_copy = str;
+	return 0;
+}
+
+static inline struct f_midi_strings *to_f_midi_strings(struct config_item *item)
+{
+	return container_of(to_config_group(item), struct f_midi_strings,
+			    group);
+}
+
+GS_STRINGS_RW(f_midi_strings, interface);
+
+static struct configfs_attribute *f_midi_strings_langid_attrs[] = {
+	&f_midi_strings_attr_interface,
+	NULL
+};
+
+static void f_midi_strings_attr_release(struct config_item *item)
+{
+	struct f_midi_strings *as = to_f_midi_strings(item);
+
+	kfree(as->interface);
+
+	list_del(&as->list);
+	kfree(as);
+}
+
+USB_CONFIG_STRING_RW_OPS(f_midi_strings);
+USB_CONFIG_STRINGS_LANG(f_midi_strings, f_midi_opts);
+
 static void f_midi_free_inst(struct usb_function_instance *f)
 {
 	struct f_midi_opts *opts;
@@ -1232,6 +1452,7 @@ static struct usb_function_instance *f_midi_alloc_inst(void)
 	if (!opts)
 		return ERR_PTR(-ENOMEM);
 
+	INIT_LIST_HEAD(&opts->string_list);
 	mutex_init(&opts->lock);
 	opts->func_inst.free_func_inst = f_midi_free_inst;
 	opts->index = SNDRV_DEFAULT_IDX1;
@@ -1244,6 +1465,11 @@ static struct usb_function_instance *f_midi_alloc_inst(void)
 
 	config_group_init_type_name(&opts->func_inst.group, "",
 				    &midi_func_type);
+
+	config_group_init_type_name(&opts->strings_group, "strings",
+				    &f_midi_strings_strings_type);
+	configfs_add_default_group(&opts->strings_group,
+				   &opts->func_inst.group);
 
 	return &opts->func_inst;
 }
@@ -1258,8 +1484,8 @@ static void f_midi_free(struct usb_function *f)
 	opts = container_of(f->fi, struct f_midi_opts, func_inst);
 	mutex_lock(&opts->lock);
 	if (!--midi->free_ref) {
+		cancel_work_sync(&midi->work);
 		kfree(midi->id);
-		kfifo_free(&midi->in_req_fifo);
 		kfree(midi);
 		free = true;
 	}
@@ -1315,6 +1541,7 @@ static struct usb_function *f_midi_alloc(struct usb_function_instance *fi)
 		status = -ENOMEM;
 		goto setup_fail;
 	}
+	midi->in_ports = opts->in_ports;
 
 	for (i = 0; i < opts->in_ports; i++)
 		midi->in_ports_array[i].cable = i;
@@ -1325,7 +1552,6 @@ static struct usb_function *f_midi_alloc(struct usb_function_instance *fi)
 		status = -ENOMEM;
 		goto midi_free;
 	}
-	midi->in_ports = opts->in_ports;
 	midi->out_ports = opts->out_ports;
 	midi->index = opts->index;
 	midi->buflen = opts->buflen;
@@ -1333,11 +1559,18 @@ static struct usb_function *f_midi_alloc(struct usb_function_instance *fi)
 	midi->in_last_port = 0;
 	midi->free_ref = 1;
 
-	status = kfifo_alloc(&midi->in_req_fifo, midi->qlen, GFP_KERNEL);
-	if (status)
-		goto midi_free;
-
+	INIT_LIST_HEAD(&midi->in_req_list);
 	spin_lock_init(&midi->transmit_lock);
+
+	INIT_WORK(&midi->out_work, f_midi_out_work);
+	INIT_LIST_HEAD(&midi->out_queue);
+	spin_lock_init(&midi->receive_lock);
+
+	midi->in_buffer = kmalloc(midi->buflen, GFP_KERNEL);
+	if (!midi->in_buffer) {
+		status = -ENOMEM;
+		goto midi_free;
+	}
 
 	++opts->refcnt;
 	mutex_unlock(&opts->lock);
@@ -1352,8 +1585,10 @@ static struct usb_function *f_midi_alloc(struct usb_function_instance *fi)
 	return &midi->func;
 
 midi_free:
-	if (midi)
+	if (midi) {
+		kfree(midi->in_buffer);
 		kfree(midi->id);
+	}
 	kfree(midi);
 setup_fail:
 	mutex_unlock(&opts->lock);

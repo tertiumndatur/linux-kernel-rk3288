@@ -1,0 +1,41 @@
+Simple-Codec:
+
+Simple-Codec specifies an audio codec which does not provide a bus for
+configuration and supports a fixed format.
+
+Required properties:
+
+- compatible				: "simple-audio-codec"
+- #sound-dai-cells			: Must be <0>.
+- enable-delay-ms			: Delay to wait after turning on
+					  the enable GPIO.
+- reset-delay-ms			: Delay to wait after taking the
+					  codec out of reset.
+
+Optional properties:
+
+- param-change-delay-ms			: Deley to wait when changing h/w params
+- enable-gpios				: GPIO for enabling the codec
+- mute-gpios				: GPIO for controlling digital mute
+- reset-gpios				: GPIO for resetting the codec
+
+Optional subnodes:
+
+- capture				: Capture stream configuration.  See
+					  the section on Stream subnodes.
+- playback				: Playback stream configuration.
+					  See the section on Stream subnodes.
+
+Note that at least one of "capture" or "playback" must be provided.
+
+Required stream subnode properties:
+
+- formats				: List of supported formats:
+					  "s8", "u8", "s16_le", etc.
+- rates					: List of supported sample rates.
+- min-channels				: Minimum number of channels.
+- max-channels				: Maximum number of channels.
+
+Optional stream subnode properties:
+
+- stream-name				: The name of this stream.

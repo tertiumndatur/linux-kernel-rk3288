@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+&i2c4 {
+	status = "okay";
+
+	ili2116@41 {
+		compatible = "ilitek,ili2116";
+		status = "okay";
+		reg = <0x41>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_int>, <&touch_rst>;
+		interrupt-parent = <&gpio7>;
+		interrupts = <6 IRQ_TYPE_EDGE_FALLING>;
+		irq-gpios = <&gpio7 6 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio7 5 GPIO_ACTIVE_LOW>;
+	};
+
+	ili2117@26 {
+		compatible = "ilitek,ili2117";
+		status = "disabled";
+		reg = <0x26>, <0x62>;
+		reg-names = "default", "upgrade";
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_int>, <&touch_rst>;
+		interrupt-parent = <&gpio7>;
+		interrupts = <6 IRQ_TYPE_EDGE_FALLING>;
+		irq-gpios = <&gpio7 6 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio7 5 GPIO_ACTIVE_LOW>;
+	};
+
+	st1727@55 {
+		compatible = "sitronix,st1727";
+		status = "disabled";
+		reg = <0x55>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_int>, <&touch_rst>;
+		interrupt-parent = <&gpio7>;
+		interrupts = <6 IRQ_TYPE_EDGE_FALLING>;
+		gpios = <&gpio7 5 GPIO_ACTIVE_LOW>;
+	};
+};
+
+&mipi_dsi {
+	status = "okay";
+
+	ports {
+		mipi_out: port@1 {
+			reg = <1>;
+
+			mipi_out_panel: endpoint {
+				remote-endpoint = <&mipi_in_panel>;
+			};
+		};
+	};
+
+	mipi_panel: panel@0 {
+		compatible = "urt,umo-p076md-t";
+		reg = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&mipi_reset>;
+
+		power-supply = <&vcc_mipi>;
+		reset-gpios = <&gpio7 3 GPIO_ACTIVE_HIGH>;
+		backlight = <&mipi_backlight>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				mipi_in_panel: endpoint {
+					remote-endpoint = <&mipi_out_panel>;
+				};
+			};
+		};
+	};
+};

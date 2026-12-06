@@ -190,6 +190,7 @@ config USB_F_MASS_STORAGE
 	tristate
 
 config USB_F_FS
+	select DMA_SHARED_BUFFER
 	tristate
 
 config USB_F_UAC1
@@ -201,11 +202,20 @@ config USB_F_UAC1_LEGACY
 config USB_F_UAC2
 	tristate
 
+config USB_F_UAC2_AZ01
+	tristate
+
 config USB_F_UVC
 	tristate
+	select UVC_COMMON
 
 config USB_F_MIDI
 	tristate
+
+config USB_F_MIDI2
+	tristate
+	select SND_UMP
+	select SND_UMP_LEGACY_RAWMIDI
 
 config USB_F_HID
 	tristate
@@ -421,6 +431,55 @@ config USB_CONFIGFS_F_UAC2
 	  received from the USB Host and choose to provide whatever it
 	  wants as audio data to the USB Host.
 
+config USB_CONFIGFS_F_UAC2_AZ01
+	bool "Audio Class 2.0 for AZ01"
+	depends on USB_CONFIGFS
+	depends on SND
+	select USB_LIBCOMPOSITE
+	select SND_PCM
+	select USB_F_UAC2_AZ01
+	help
+	  This Audio function is compatible with USB Audio Class
+	  specification 2.0. It implements 1 AudioControl interface,
+	  1 AudioStreaming Interface each for USB-OUT and USB-IN.
+	  This driver doesn't expect any real Audio codec to be present
+	  on the device - the audio streams are simply sinked to and
+	  sourced from a virtual ALSA sound card created. The user-space
+	  application may choose to do whatever it wants with the data
+	  received from the USB Host and choose to provide whatever it
+	  wants as audio data to the USB Host.
+	  This is AZ01 version with some additinal features.
+
+config USB_CONFIGFS_F_UAC2_AZ01_AC_IF_NAME
+	string "AudioControl interface name"
+	default "UAC2 function"
+	depends on USB_CONFIGFS_F_UAC2_AZ01
+	help
+	  AudioControl interface name.
+
+config USB_CONFIGFS_F_UAC2_AZ01_REPLACE
+	bool "Replace standard UAC2 driver"
+	depends on USB_CONFIGFS_F_UAC2_AZ01
+	depends on !USB_F_UAC2
+	help
+	  Register with the "uac2" gadget name instead of the standard
+	  gadget, rather than with a custom "uac2_az01" name.
+
+config USB_CONFIGFS_F_UAC2_AZ01_ENABLE_SYNC
+	bool "Enable UAC2 AZ01 synchronization to sync stream"
+	depends on USB_CONFIGFS_F_UAC2_AZ01
+	depends on SND_AZ01_SYNC_STREAM
+	help
+	  Enable synchronization of UAC2 audio data stream to some
+	  sync stream.
+
+config USB_CONFIGFS_F_UAC2_AZ01_DEBUGFS
+	bool "Debugfs for UAC2 AZ01 function"
+	depends on USB_CONFIGFS_F_UAC2_AZ01
+	depends on DEBUG_FS
+	help
+	  Enable exports to debugfs from UAC2 AZ01
+
 config USB_CONFIGFS_F_MIDI
 	bool "MIDI function"
 	depends on USB_CONFIGFS
@@ -435,6 +494,26 @@ config USB_CONFIGFS_F_MIDI
 	  connections can then be made on the gadget system, using
 	  ALSA's aconnect utility etc.
 
+config USB_CONFIGFS_F_MIDI2
+	bool "MIDI 2.0 function"
+	depends on USB_CONFIGFS
+	depends on SND
+	select USB_LIBCOMPOSITE
+	select USB_F_MIDI2
+	help
+	  The MIDI 2.0 function driver provides the generic emulated
+	  USB MIDI 2.0 interface, looped back to ALSA UMP rawmidi
+	  device on the gadget host. It supports UMP 1.1 spec and
+	  responds UMP Stream messages for UMP Endpoint and Function
+	  Block information / configuration.
+
+config USB_CONFIGFS_F_MIDI_AC_IF_NAME
+	string "AudioControl interface name"
+	default "MIDI function"
+	depends on USB_CONFIGFS_F_MIDI
+	help
+	  AudioControl interface name.
+
 config USB_CONFIGFS_F_HID
 	bool "HID function"
 	depends on USB_CONFIGFS
@@ -448,7 +527,7 @@ config USB_CONFIGFS_F_HID
 config USB_CONFIGFS_F_UVC
 	bool "USB Webcam function"
 	depends on USB_CONFIGFS
-	depends on VIDEO_V4L2
+	depends on VIDEO_DEV
 	depends on VIDEO_DEV
 	select VIDEOBUF2_DMA_SG
 	select VIDEOBUF2_VMALLOC

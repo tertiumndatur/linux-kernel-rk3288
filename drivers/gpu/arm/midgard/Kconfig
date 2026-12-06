@@ -16,6 +16,9 @@
 
 menuconfig MALI_MIDGARD
 	tristate "Mali Midgard series support"
+	depends on (ARM || ARM64) && MMU && HAS_DMA && DRM_PANFROST = n
+	select DMA_SHARED_BUFFER
+	select SYNC_FILE
 	select GPU_TRACEPOINTS if ANDROID
 	default n
 	help

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az01-mpc-acv5.dtsi"
+
+/ {
+	model = "InMusic MPC ACV5";
+	compatible = "inmusic,acv5", "inmusic,az01", "rockchip,rk3288";
+};

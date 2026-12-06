@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az01-acvm.dtsi"
+
+/ {
+	model = "Akai Professional MPC Key 61";
+	compatible = "inmusic,acvm", "inmusic,az01", "rockchip,rk3288-c", "rockchip,rk3288";
+};
+
+#include "rk3288-c.dtsi"

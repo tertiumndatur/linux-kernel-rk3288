@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az05.dtsi"
+#include "rk3288-az05-7in-display.dtsi"
+
+/ {
+	model = "Denon DJ Prime GO+";
+	compatible = "inmusic,jp11s", "inmusic,az05", "rockchip,rk3288";
+
+	inmusic,product-code = "JP11S";
+	inmusic,panel-rotation = <270>;
+
+	sound: sound {
+		compatible = "inmusic,jp11-audio", "inmusic,jp11-audio";
+		inmusic,cpu = <&i2s>;
+		inmusic,codec = <&sound_codec>;
+		pinctrl-0 = <&codec_clksel>;
+		pinctrl-names = "default";
+	};
+
+	sound_codec: sound-codec {
+		compatible = "inmusic,jp11-audio-codec", "inmusic,jp11-audio-codec";
+		#sound-dai-cells = <0>;
+		clocks = <&cru SCLK_I2S0_OUT>;
+		enable-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+		mute-gpios = <&gpio2 2 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio2 0 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&mute>, <&codec_reset>, <&an_power_en>;
+		pinctrl-names = "default";
+	};
+};
+
+&ac_power {
+	/delete-property/ inmusic,power-always-on;
+};
+
+&gpu_opp_table {
+	/delete-node/ opp-500000000;
+	/delete-node/ opp-600000000;
+
+	opp-400000000 {
+		opp-hz = /bits/ 64 <400000000>;
+		opp-microvolt = <1250000>;
+	};
+};
+
+&i2c3 {
+	status = "okay";
+
+	battery: battery@b {
+		compatible = "ti,bq40z50", "sbs,sbs-battery";
+		reg = <0xb>;
+		power-supplies = <&ac_power>;
+		sbs,i2c-retry-count = <2>;
+		sbs,poll-retry-count = <10>;
+	};
+};
+
+&i2s {
+	status = "okay";
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s0_bus>;
+};
+
+&mipi_panel {
+	rotation = <270>;
+};

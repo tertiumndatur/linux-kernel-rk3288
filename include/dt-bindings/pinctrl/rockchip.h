@@ -44,4 +44,7 @@
 
 #define RK_FUNC_GPIO	0
 
+#define RK_SLEW_SLOW	0
+#define RK_SLEW_FAST	1
+
 #endif

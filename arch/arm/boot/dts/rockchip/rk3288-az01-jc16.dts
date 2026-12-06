@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az01-jc16.dtsi"
+
+/ {
+	model = "Denon DJ Prime 2";
+	compatible = "inmusic,jc16", "inmusic,az01", "rockchip,rk3288";
+};

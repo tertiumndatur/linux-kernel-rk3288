@@ -1,23 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (C) Fuzhou Rockchip Electronics Co.Ltd
+ * Copyright (C) Rockchip Electronics Co., Ltd.
  * Author:Mark Yao <mark.yao@rock-chips.com>
  */
 
 #ifndef _ROCKCHIP_DRM_GEM_H
 #define _ROCKCHIP_DRM_GEM_H
 
-#include <linux/bitops.h>
-#include <linux/types.h>
-
-#define ROCKCHIP_GEM_FLAG_RESERVED	BIT(0)
-
 #define to_rockchip_obj(x) container_of(x, struct rockchip_gem_object, base)
 
 struct rockchip_gem_object {
 	struct drm_gem_object base;
 	unsigned int flags;
-	struct cma *cma;
 
 	void *kvaddr;
 	dma_addr_t dma_addr;
@@ -37,21 +31,17 @@ struct drm_gem_object *
 rockchip_gem_prime_import_sg_table(struct drm_device *dev,
 				   struct dma_buf_attachment *attach,
 				   struct sg_table *sg);
-int rockchip_gem_prime_vmap(struct drm_gem_object *obj, struct dma_buf_map *map);
-void rockchip_gem_prime_vunmap(struct drm_gem_object *obj, struct dma_buf_map *map);
-
-/* drm driver mmap file operations */
-int rockchip_gem_mmap(struct file *filp, struct vm_area_struct *vma);
-
-/* mmap a gem object to userspace. */
-int rockchip_gem_mmap_buf(struct drm_gem_object *obj,
-			  struct vm_area_struct *vma);
+int rockchip_gem_prime_vmap(struct drm_gem_object *obj, struct iosys_map *map);
+void rockchip_gem_prime_vunmap(struct drm_gem_object *obj,
+			       struct iosys_map *map);
 
 struct rockchip_gem_object *
 	rockchip_gem_create_object(struct drm_device *drm, unsigned int size,
 				   bool alloc_kmap);
+
 struct rockchip_gem_object *
-	rockchip_gem_create_framebuffer(struct drm_device *drm, unsigned int size);
+	rockchip_gem_create_framebuffer(struct drm_device *drm,
+					unsigned int size);
 
 void rockchip_gem_free_object(struct drm_gem_object *obj);
 

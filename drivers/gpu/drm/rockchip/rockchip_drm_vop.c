@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (C) Fuzhou Rockchip Electronics Co.Ltd
+ * Copyright (C) Rockchip Electronics Co., Ltd.
  * Author:Mark Yao <mark.yao@rock-chips.com>
  */
 
@@ -9,9 +9,9 @@
 #include <linux/delay.h>
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
+#include <linux/log2.h>
 #include <linux/module.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
 #include <linux/overflow.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
@@ -20,12 +20,14 @@
 #include <drm/drm.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_uapi.h>
+#include <drm/drm_blend.h>
 #include <drm/drm_crtc.h>
+#include <drm/drm_fb_helper.h>
 #include <drm/drm_flip_work.h>
 #include <drm/drm_fourcc.h>
+#include <drm/drm_framebuffer.h>
 #include <drm/drm_gem_atomic_helper.h>
 #include <drm/drm_gem_framebuffer_helper.h>
-#include <drm/drm_plane_helper.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_self_refresh_helper.h>
 #include <drm/drm_vblank.h>
@@ -39,6 +41,7 @@
 #include "rockchip_drm_fb.h"
 #include "rockchip_drm_vop.h"
 #include "rockchip_rgb.h"
+#include "rockchip_vop_reg.h"
 
 #define VOP_WIN_SET(vop, win, name, v) \
 		vop_reg_set(vop, &win->phy->name, win->base, ~0, v, #name)
@@ -65,6 +68,12 @@
 
 #define VOP_REG_SET(vop, group, name, v) \
 		    vop_reg_set(vop, &vop->data->group->name, 0, ~0, v, #name)
+
+#define VOP_HAS_REG(vop, group, name) \
+		(!!(vop->data->group->name.mask))
+
+#define VOP_REG_GET(vop, group, name) \
+		vop_read_reg(vop, 0, &vop->data->group->name)
 
 #define VOP_INTR_SET_TYPE(vop, name, type, v) \
 	do { \
@@ -137,6 +146,7 @@ struct vop {
 	struct device *dev;
 	struct drm_device *drm_dev;
 	bool is_enabled;
+	bool iommu_enabled;
 
 	struct completion dsp_hold_completion;
 	unsigned int win_enabled;
@@ -249,13 +259,45 @@ static inline void vop_cfg_done(struct vop *vop)
 	VOP_REG_SET(vop, common, cfg_done, 1);
 }
 
-static bool has_rb_swapped(uint32_t format)
+static bool has_rb_swapped(uint32_t version, uint32_t format)
 {
 	switch (format) {
 	case DRM_FORMAT_XBGR8888:
 	case DRM_FORMAT_ABGR8888:
-	case DRM_FORMAT_BGR888:
 	case DRM_FORMAT_BGR565:
+		return true;
+	/*
+	 * full framework (IP version 3.x) only need rb swapped for RGB888 and
+	 * little framework (IP version 2.x) only need rb swapped for BGR888,
+	 * check for 3.x to also only rb swap BGR888 for unknown vop version
+	 */
+	case DRM_FORMAT_RGB888:
+		return VOP_MAJOR(version) == 3;
+	case DRM_FORMAT_BGR888:
+		return VOP_MAJOR(version) != 3;
+	default:
+		return false;
+	}
+}
+
+static bool has_uv_swapped(uint32_t format)
+{
+	switch (format) {
+	case DRM_FORMAT_NV21:
+	case DRM_FORMAT_NV61:
+	case DRM_FORMAT_NV42:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool is_fmt_10(uint32_t format)
+{
+	switch (format) {
+	case DRM_FORMAT_NV15:
+	case DRM_FORMAT_NV20:
+	case DRM_FORMAT_NV30:
 		return true;
 	default:
 		return false;
@@ -277,10 +319,16 @@ static enum vop_data_format vop_convert_format(uint32_t format)
 	case DRM_FORMAT_BGR565:
 		return VOP_FMT_RGB565;
 	case DRM_FORMAT_NV12:
+	case DRM_FORMAT_NV15:
+	case DRM_FORMAT_NV21:
 		return VOP_FMT_YUV420SP;
 	case DRM_FORMAT_NV16:
+	case DRM_FORMAT_NV20:
+	case DRM_FORMAT_NV61:
 		return VOP_FMT_YUV422SP;
 	case DRM_FORMAT_NV24:
+	case DRM_FORMAT_NV30:
+	case DRM_FORMAT_NV42:
 		return VOP_FMT_YUV444SP;
 	default:
 		DRM_ERROR("unsupported format[%08x]\n", format);
@@ -302,13 +350,10 @@ static int vop_convert_afbc_format(uint32_t format)
 	case DRM_FORMAT_RGB565:
 	case DRM_FORMAT_BGR565:
 		return AFBC_FMT_RGB565;
-	/* either of the below should not be reachable */
 	default:
-		DRM_WARN_ONCE("unsupported AFBC format[%08x]\n", format);
+		DRM_DEBUG_KMS("unsupported AFBC format[%08x]\n", format);
 		return -EINVAL;
 	}
-
-	return -EINVAL;
 }
 
 static uint16_t scl_vop_cal_scale(enum scale_mode mode, uint32_t src,
@@ -363,8 +408,8 @@ static void scl_vop_cal_scl_fac(struct vop *vop, const struct vop_win_data *win,
 	if (info->is_yuv)
 		is_yuv = true;
 
-	if (dst_w > 3840) {
-		DRM_DEV_ERROR(vop->dev, "Maximum dst width (3840) exceeded\n");
+	if (dst_w > 4096) {
+		DRM_DEV_ERROR(vop->dev, "Maximum dst width (4096) exceeded\n");
 		return;
 	}
 
@@ -588,7 +633,7 @@ static int vop_enable(struct drm_crtc *crtc, struct drm_crtc_state *old_state)
 	struct vop *vop = to_vop(crtc);
 	int ret, i;
 
-	ret = pm_runtime_get_sync(vop->dev);
+	ret = pm_runtime_resume_and_get(vop->dev);
 	if (ret < 0) {
 		DRM_DEV_ERROR(vop->dev, "failed to get pm runtime: %d\n", ret);
 		return ret;
@@ -655,14 +700,6 @@ static int vop_enable(struct drm_crtc *crtc, struct drm_crtc_state *old_state)
 	 */
 	vop->is_enabled = true;
 
-	spin_lock(&vop->reg_lock);
-
-	VOP_REG_SET(vop, common, standby, 1);
-
-	spin_unlock(&vop->reg_lock);
-
-	drm_crtc_vblank_on(crtc);
-
 	return 0;
 
 err_disable_dclk:
@@ -700,15 +737,14 @@ static void vop_crtc_atomic_disable(struct drm_crtc *crtc,
 
 	WARN_ON(vop->event);
 
-	if (crtc->state->self_refresh_active)
+	if (crtc->state->self_refresh_active) {
 		rockchip_drm_set_win_enabled(crtc, false);
+		goto out;
+	}
 
 	mutex_lock(&vop->vop_lock);
 
 	drm_crtc_vblank_off(crtc);
-
-	if (crtc->state->self_refresh_active)
-		goto out;
 
 	/*
 	 * Vop standby will take effect at end of current frame,
@@ -726,7 +762,9 @@ static void vop_crtc_atomic_disable(struct drm_crtc *crtc,
 
 	spin_unlock(&vop->reg_lock);
 
-	wait_for_completion(&vop->dsp_hold_completion);
+	if (!wait_for_completion_timeout(&vop->dsp_hold_completion,
+					 msecs_to_jiffies(200)))
+		WARN(1, "%s: timed out waiting for DSP hold", crtc->name);
 
 	vop_dsp_hold_valid_irq_disable(vop);
 
@@ -741,9 +779,9 @@ static void vop_crtc_atomic_disable(struct drm_crtc *crtc,
 	vop_core_clks_disable(vop);
 	pm_runtime_put(vop->dev);
 
-out:
 	mutex_unlock(&vop->vop_lock);
 
+out:
 	if (crtc->state->event && !crtc->state->active) {
 		spin_lock_irq(&crtc->dev->event_lock);
 		drm_crtc_send_vblank_event(crtc, crtc->state->event);
@@ -751,11 +789,6 @@ out:
 
 		crtc->state->event = NULL;
 	}
-}
-
-static void vop_plane_destroy(struct drm_plane *plane)
-{
-	drm_plane_cleanup(plane);
 }
 
 static inline bool rockchip_afbc(u64 modifier)
@@ -790,9 +823,9 @@ static int vop_plane_atomic_check(struct drm_plane *plane,
 	const struct vop_win_data *win = vop_win->data;
 	int ret;
 	int min_scale = win->phy->scl ? FRAC_16_16(1, 8) :
-					DRM_PLANE_HELPER_NO_SCALING;
+					DRM_PLANE_NO_SCALING;
 	int max_scale = win->phy->scl ? FRAC_16_16(8, 1) :
-					DRM_PLANE_HELPER_NO_SCALING;
+					DRM_PLANE_NO_SCALING;
 
 	if (!crtc || WARN_ON(!fb))
 		return 0;
@@ -820,12 +853,12 @@ static int vop_plane_atomic_check(struct drm_plane *plane,
 	 * need align with 2 pixel.
 	 */
 	if (fb->format->is_yuv && ((new_plane_state->src.x1 >> 16) % 2)) {
-		DRM_ERROR("Invalid Source: Yuv format not support odd xpos\n");
+		DRM_DEBUG_KMS("Invalid Source: Yuv format not support odd xpos\n");
 		return -EINVAL;
 	}
 
 	if (fb->format->is_yuv && new_plane_state->rotation & DRM_MODE_REFLECT_Y) {
-		DRM_ERROR("Invalid Source: Yuv format does not support this rotation\n");
+		DRM_DEBUG_KMS("Invalid Source: Yuv format does not support this rotation\n");
 		return -EINVAL;
 	}
 
@@ -833,7 +866,7 @@ static int vop_plane_atomic_check(struct drm_plane *plane,
 		struct vop *vop = to_vop(crtc);
 
 		if (!vop->data->afbc) {
-			DRM_ERROR("vop does not support AFBC\n");
+			DRM_DEBUG_KMS("vop does not support AFBC\n");
 			return -EINVAL;
 		}
 
@@ -842,15 +875,16 @@ static int vop_plane_atomic_check(struct drm_plane *plane,
 			return ret;
 
 		if (new_plane_state->src.x1 || new_plane_state->src.y1) {
-			DRM_ERROR("AFBC does not support offset display, xpos=%d, ypos=%d, offset=%d\n",
-				  new_plane_state->src.x1,
-				  new_plane_state->src.y1, fb->offsets[0]);
+			DRM_DEBUG_KMS("AFBC does not support offset display, " \
+				      "xpos=%d, ypos=%d, offset=%d\n",
+				      new_plane_state->src.x1, new_plane_state->src.y1,
+				      fb->offsets[0]);
 			return -EINVAL;
 		}
 
 		if (new_plane_state->rotation && new_plane_state->rotation != DRM_MODE_ROTATE_0) {
-			DRM_ERROR("No rotation support in AFBC, rotation=%d\n",
-				  new_plane_state->rotation);
+			DRM_DEBUG_KMS("No rotation support in AFBC, rotation=%d\n",
+				      new_plane_state->rotation);
 			return -EINVAL;
 		}
 	}
@@ -897,7 +931,7 @@ static void vop_plane_atomic_update(struct drm_plane *plane,
 	unsigned long offset;
 	dma_addr_t dma_addr;
 	uint32_t val;
-	bool rb_swap;
+	bool rb_swap, uv_swap;
 	int win_index = VOP_WIN_TO_INDEX(vop_win);
 	int format;
 	int is_yuv = fb->format->is_yuv;
@@ -931,7 +965,12 @@ static void vop_plane_atomic_update(struct drm_plane *plane,
 	dsp_sty = dest->y1 + crtc->mode.vtotal - crtc->mode.vsync_start;
 	dsp_st = dsp_sty << 16 | (dsp_stx & 0xffff);
 
-	offset = (src->x1 >> 16) * fb->format->cpp[0];
+	if (fb->format->char_per_block[0])
+		offset = drm_format_info_min_pitch(fb->format, 0,
+						   src->x1 >> 16);
+	else
+		offset = (src->x1 >> 16) * fb->format->cpp[0];
+
 	offset += (src->y1 >> 16) * fb->pitches[0];
 	dma_addr = rk_obj->dma_addr + offset + fb->offsets[0];
 
@@ -957,6 +996,7 @@ static void vop_plane_atomic_update(struct drm_plane *plane,
 	}
 
 	VOP_WIN_SET(vop, win, format, format);
+	VOP_WIN_SET(vop, win, fmt_10, is_fmt_10(fb->format->format));
 	VOP_WIN_SET(vop, win, yrgb_vir, DIV_ROUND_UP(fb->pitches[0], 4));
 	VOP_WIN_SET(vop, win, yrgb_mst, dma_addr);
 	VOP_WIN_YUV2YUV_SET(vop, win_yuv2yuv, y2r_en, is_yuv);
@@ -966,15 +1006,16 @@ static void vop_plane_atomic_update(struct drm_plane *plane,
 		    (new_state->rotation & DRM_MODE_REFLECT_X) ? 1 : 0);
 
 	if (is_yuv) {
-		int hsub = fb->format->hsub;
-		int vsub = fb->format->vsub;
-		int bpp = fb->format->cpp[1];
-
 		uv_obj = fb->obj[1];
 		rk_uv_obj = to_rockchip_obj(uv_obj);
 
-		offset = (src->x1 >> 16) * bpp / hsub;
-		offset += (src->y1 >> 16) * fb->pitches[1] / vsub;
+		if (fb->format->char_per_block[1])
+			offset = drm_format_info_min_pitch(fb->format, 1,
+							   src->x1 >> 16);
+		else
+			offset = (src->x1 >> 16) * fb->format->cpp[1];
+		offset /= fb->format->hsub;
+		offset += (src->y1 >> 16) * fb->pitches[1] / fb->format->vsub;
 
 		dma_addr = rk_uv_obj->dma_addr + offset + fb->offsets[1];
 		VOP_WIN_SET(vop, win, uv_vir, DIV_ROUND_UP(fb->pitches[1], 4));
@@ -986,6 +1027,9 @@ static void vop_plane_atomic_update(struct drm_plane *plane,
 							y2r_coefficients[i],
 							bt601_yuv2rgb[i]);
 		}
+
+		uv_swap = has_uv_swapped(fb->format->format);
+		VOP_WIN_SET(vop, win, uv_swap, uv_swap);
 	}
 
 	if (win->phy->scl)
@@ -997,7 +1041,7 @@ static void vop_plane_atomic_update(struct drm_plane *plane,
 	VOP_WIN_SET(vop, win, dsp_info, dsp_info);
 	VOP_WIN_SET(vop, win, dsp_st, dsp_st);
 
-	rb_swap = has_rb_swapped(fb->format->format);
+	rb_swap = has_rb_swapped(vop->data->version, fb->format->format);
 	VOP_WIN_SET(vop, win, rb_swap, rb_swap);
 
 	/*
@@ -1031,16 +1075,16 @@ static void vop_plane_atomic_update(struct drm_plane *plane,
 }
 
 static int vop_plane_atomic_async_check(struct drm_plane *plane,
-					struct drm_atomic_state *state)
+					struct drm_atomic_state *state, bool flip)
 {
 	struct drm_plane_state *new_plane_state = drm_atomic_get_new_plane_state(state,
 										 plane);
 	struct vop_win *vop_win = to_vop_win(plane);
 	const struct vop_win_data *win = vop_win->data;
 	int min_scale = win->phy->scl ? FRAC_16_16(1, 8) :
-					DRM_PLANE_HELPER_NO_SCALING;
+					DRM_PLANE_NO_SCALING;
 	int max_scale = win->phy->scl ? FRAC_16_16(8, 1) :
-					DRM_PLANE_HELPER_NO_SCALING;
+					DRM_PLANE_NO_SCALING;
 	struct drm_crtc_state *crtc_state;
 
 	if (plane != new_plane_state->crtc->cursor)
@@ -1052,10 +1096,10 @@ static int vop_plane_atomic_async_check(struct drm_plane *plane,
 	if (!plane->state->fb)
 		return -EINVAL;
 
-	if (state)
-		crtc_state = drm_atomic_get_existing_crtc_state(state,
-								new_plane_state->crtc);
-	else /* Special case for asynchronous cursor updates. */
+	crtc_state = drm_atomic_get_existing_crtc_state(state, new_plane_state->crtc);
+
+	/* Special case for asynchronous cursor updates. */
+	if (!crtc_state)
 		crtc_state = plane->crtc->state;
 
 	return drm_atomic_helper_check_plane_state(plane->state, crtc_state,
@@ -1115,7 +1159,7 @@ static const struct drm_plane_helper_funcs plane_helper_funcs = {
 static const struct drm_plane_funcs vop_plane_funcs = {
 	.update_plane	= drm_atomic_helper_update_plane,
 	.disable_plane	= drm_atomic_helper_disable_plane,
-	.destroy = vop_plane_destroy,
+	.destroy = drm_plane_cleanup,
 	.reset = drm_atomic_helper_plane_reset,
 	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
@@ -1155,6 +1199,272 @@ static void vop_crtc_disable_vblank(struct drm_crtc *crtc)
 	spin_unlock_irqrestore(&vop->irq_lock, flags);
 }
 
+static enum drm_mode_status vop_crtc_mode_valid(struct drm_crtc *crtc,
+						const struct drm_display_mode *mode)
+{
+	struct vop *vop = to_vop(crtc);
+
+	if (vop->data->max_output.width && mode->hdisplay > vop->data->max_output.width)
+		return MODE_BAD_HVALUE;
+
+	return MODE_OK;
+}
+
+static void vop_read_hw_mode(struct drm_crtc *crtc,
+			     struct drm_display_mode *mode)
+{
+	struct vop *vop = to_vop(crtc);
+	u16 hsync_len;
+	u16 htotal;
+	u16 hact_st;
+	u16 hact_end;
+	u16 vtotal;
+	u16 vsync_len;
+	u16 vact_st;
+	u16 vact_end;
+	u32 val;
+
+	mode->type = DRM_MODE_TYPE_PREFERRED;
+	mode->clock = clk_get_rate(vop->dclk) / 1000;
+
+	val = VOP_REG_GET(vop, output, pin_pol);
+	if (val &= BIT(0))
+		mode->flags |= DRM_MODE_FLAG_PHSYNC;
+	if (val &= BIT(1))
+		mode->flags |= DRM_MODE_FLAG_PVSYNC;
+
+	val = VOP_REG_GET(vop, modeset, htotal_pw);
+	htotal = (val >> 16) & 0xffff;
+	hsync_len = val & 0xffff;
+
+	val = VOP_REG_GET(vop, modeset, hact_st_end);
+	hact_st = (val >> 16) & 0xffff;
+	hact_end = val & 0xffff;
+
+	val = VOP_REG_GET(vop, modeset, vtotal_pw);
+	vtotal = (val >> 16) & 0xffff;
+	vsync_len = val & 0xffff;
+
+	val = VOP_REG_GET(vop, modeset, vact_st_end);
+	vact_st = (val >> 16) & 0xffff;
+	vact_end = val & 0xffff;
+
+	mode->hdisplay = hact_end - hact_st;
+	mode->hsync_start = htotal - hact_st;
+	mode->hsync_end = mode->hsync_start + hsync_len;
+	mode->htotal = htotal;
+
+	mode->vdisplay = vact_end - vact_st;
+	mode->vsync_start = vtotal - vact_st;
+	mode->vsync_end = mode->vsync_start + vsync_len;
+	mode->vtotal = vtotal;
+
+	drm_mode_set_crtcinfo(mode, 0);
+}
+
+static void vop_crtc_read_hw_state(struct drm_crtc *crtc)
+{
+	struct rockchip_crtc_state *s = to_rockchip_crtc_state(crtc->state);
+	struct drm_device *drm = crtc->dev;
+	struct vop *vop = to_vop(crtc);
+	struct drm_connector *connector = NULL, *conn;
+	struct drm_connector_list_iter conn_iter;
+	struct drm_display_mode mode;
+	int connector_type, ret, i;
+
+	/* If win0 isn't enabled, assume nothing is. */
+	if (!VOP_WIN_GET(vop, vop->win[0].data, enable)) {
+		dev_dbg(vop->dev, "%s: vop not enabled\n", __func__);
+		return;
+	}
+
+	crtc->state->enable = true;
+	crtc->state->active = true;
+
+	if (VOP_REG_GET(vop, output, mipi_en))
+		s->output_type = DRM_MODE_CONNECTOR_DSI;
+	else if (VOP_REG_GET(vop, output, hdmi_en))
+		s->output_type = DRM_MODE_CONNECTOR_HDMIA;
+	else {
+		dev_dbg(vop->dev, "%s: unknown output or no outputs enabled\n",
+			__func__);
+		return;
+	}
+
+	drm_connector_list_iter_begin(drm, &conn_iter);
+	drm_for_each_connector_iter(conn, &conn_iter) {
+		if (conn->connector_type == s->output_type) {
+			connector = conn;
+			break;
+		}
+	}
+	drm_connector_list_iter_end(&conn_iter);
+
+	if (!connector) {
+		DRM_ERROR("Failed to find connector of type %d\n", connector_type);
+		return;
+	}
+
+	ret = drm_atomic_set_crtc_for_connector(connector->state, crtc);
+	if (ret < 0)
+		dev_warn(vop->dev, "failed to set crtc for connector: %d\n", ret);
+
+	if (!connector->state->best_encoder) {
+		struct drm_encoder *encoder = NULL;
+
+		/* Pick the first encoder */
+		drm_connector_for_each_possible_encoder(connector, encoder)
+			break;
+
+		connector->state->best_encoder = encoder;
+		encoder->crtc = crtc;
+	}
+
+	s->output_mode = VOP_REG_GET(vop, common, out_mode);
+
+	memset(&mode, 0, sizeof(mode));
+	vop_read_hw_mode(crtc, &mode);
+	drm_mode_debug_printmodeline(&mode);
+
+	ret = drm_atomic_set_mode_for_crtc(crtc->state, &mode);
+	if (ret < 0)
+		dev_warn(vop->dev, "failed to set mode: %d\n", ret);
+
+	drm_mode_copy(&crtc->state->adjusted_mode, &mode);
+
+	for (i = 0; i < vop->data->win_size; i++) {
+		struct vop_win *vop_win = &vop->win[i];
+		struct drm_plane *plane = &vop_win->base;
+
+		plane->state->visible = !!VOP_WIN_GET(vop, vop_win->data, enable);
+		if (plane->state->visible) {
+			u32 val;
+
+			ret = drm_atomic_set_crtc_for_plane(plane->state, crtc);
+			if (ret < 0)
+				dev_warn(vop->dev,
+					 "failed to set crtc for plane: %d\n", ret);
+
+			plane->state->crtc_x = plane->state->crtc_y = 0;
+			plane->state->src_x = plane->state->src_y = 0;
+
+			val = VOP_WIN_GET(vop, vop_win->data, act_info);
+			plane->state->src_w = ((val & 0xffff) + 1) << 16;
+			plane->state->src_h = (((val >> 16) & 0xffff) + 1) << 16;
+
+			val = VOP_WIN_GET(vop, vop_win->data, dsp_info);
+			plane->state->crtc_w = ((val & 0xffff) + 1) << 16;
+			plane->state->crtc_h = (((val >> 16) & 0xffff) + 1) << 16;
+		}
+	}
+
+	ret = pm_runtime_get_sync(vop->dev);
+	if (ret < 0)
+		dev_warn(vop->dev, "failed to get pm runtime: %d\n", ret);
+
+	vop->is_enabled = true;
+	drm_crtc_vblank_on(crtc);
+}
+
+static void vop_crtc_enable_iommu(struct drm_crtc *crtc)
+{
+	struct drm_device *drm = crtc->dev;
+	struct vop *vop = to_vop(crtc);
+	struct vop_win *vop_win = &vop->win[0];
+	int ret;
+
+	if (!vop->is_enabled)
+		return;
+
+	vop_win->base.state->visible = false;
+
+	rockchip_drm_set_win_enabled(crtc, false);
+
+	drm_crtc_wait_one_vblank(crtc);
+
+	ret = rockchip_drm_dma_attach_device(vop->drm_dev, vop->dev);
+	if (ret)
+		dev_err(vop->dev, "failed to attach dma mapping, %d\n", ret);
+
+	spin_lock(&vop->reg_lock);
+	if (drm->fb_helper->fb) {
+		struct drm_gem_object *obj;
+		struct rockchip_gem_object *rk_obj;
+
+		drm_atomic_set_fb_for_plane(vop_win->base.state,
+					    drm->fb_helper->fb);
+
+		obj = drm->fb_helper->fb->obj[0];
+		rk_obj = to_rockchip_obj(obj);
+
+		vop_win->base.state->visible = true;
+
+		VOP_WIN_SET(vop, vop_win->data, yrgb_mst, rk_obj->dma_addr);
+	} else
+		dev_warn(vop->dev, "no fbdev_helper->fb");
+
+	spin_unlock(&vop->reg_lock);
+
+	rockchip_drm_set_win_enabled(crtc, true);
+}
+
+static void vop_crtc_disable_iommu(struct drm_crtc *crtc)
+{
+	struct drm_device *drm = crtc->dev;
+	struct rockchip_drm_private *priv = drm->dev_private;
+	struct vop *vop = to_vop(crtc);
+	struct vop_win *vop_win = &vop->win[0];
+
+	if (!vop->is_enabled)
+		return;
+
+	vop_win->base.state->visible = false;
+
+	rockchip_drm_set_win_enabled(crtc, false);
+
+	drm_crtc_wait_one_vblank(crtc);
+
+	rockchip_drm_dma_detach_device(vop->drm_dev, vop->dev);
+
+	spin_lock(&vop->reg_lock);
+	if (drm->fb_helper->fb) {
+		drm_atomic_set_fb_for_plane(vop_win->base.state,
+					    drm->fb_helper->fb);
+
+		vop_win->base.state->visible = true;
+
+		VOP_WIN_SET(vop, vop_win->data, yrgb_mst,
+			    page_to_phys(priv->framebuffer_page));
+	} else
+		dev_warn(vop->dev, "no fbdev_helper->fb");
+
+	spin_unlock(&vop->reg_lock);
+
+	rockchip_drm_set_win_enabled(crtc, true);
+}
+
+static void vop_crtc_kill_irqs(struct drm_crtc *crtc)
+{
+	struct vop *vop = to_vop(crtc);
+
+	if (!vop->is_enabled)
+		return;
+
+	spin_lock_irq(&vop->irq_lock);
+
+	VOP_INTR_SET_TYPE(vop, enable, FS_INTR, 0);
+	VOP_INTR_SET_TYPE(vop, enable, LINE_FLAG_INTR, 0);
+	VOP_INTR_SET_TYPE(vop, enable, DSP_HOLD_VALID_INTR, 0);
+
+	spin_unlock_irq(&vop->irq_lock);
+}
+
+static const struct rockchip_crtc_funcs private_crtc_funcs = {
+	.read_hw_state = vop_crtc_read_hw_state,
+	.disable_iommu = vop_crtc_disable_iommu,
+	.kill_irqs = vop_crtc_kill_irqs,
+};
+
 static bool vop_crtc_mode_fixup(struct drm_crtc *crtc,
 				const struct drm_display_mode *mode,
 				struct drm_display_mode *adjusted_mode)
@@ -1167,7 +1477,7 @@ static bool vop_crtc_mode_fixup(struct drm_crtc *crtc,
 	 *
 	 * Key points:
 	 *
-	 * - DRM works in in kHz.
+	 * - DRM works in kHz.
 	 * - Clock framework works in Hz.
 	 * - Rockchip's clock driver picks the clock rate that is the
 	 *   same _OR LOWER_ than the one requested.
@@ -1202,17 +1512,22 @@ static bool vop_dsp_lut_is_enabled(struct vop *vop)
 	return vop_read_reg(vop, 0, &vop->data->common->dsp_lut_en);
 }
 
+static u32 vop_lut_buffer_index(struct vop *vop)
+{
+	return vop_read_reg(vop, 0, &vop->data->common->lut_buffer_index);
+}
+
 static void vop_crtc_write_gamma_lut(struct vop *vop, struct drm_crtc *crtc)
 {
 	struct drm_color_lut *lut = crtc->state->gamma_lut->data;
-	unsigned int i;
+	unsigned int i, bpc = ilog2(vop->data->lut_size);
 
 	for (i = 0; i < crtc->gamma_size; i++) {
 		u32 word;
 
-		word = (drm_color_lut_extract(lut[i].red, 10) << 20) |
-		       (drm_color_lut_extract(lut[i].green, 10) << 10) |
-			drm_color_lut_extract(lut[i].blue, 10);
+		word = (drm_color_lut_extract(lut[i].red, bpc) << (2 * bpc)) |
+		       (drm_color_lut_extract(lut[i].green, bpc) << bpc) |
+			drm_color_lut_extract(lut[i].blue, bpc);
 		writel(word, vop->lut_regs + i * 4);
 	}
 }
@@ -1222,38 +1537,66 @@ static void vop_crtc_gamma_set(struct vop *vop, struct drm_crtc *crtc,
 {
 	struct drm_crtc_state *state = crtc->state;
 	unsigned int idle;
+	u32 lut_idx, old_idx;
 	int ret;
 
 	if (!vop->lut_regs)
 		return;
-	/*
-	 * To disable gamma (gamma_lut is null) or to write
-	 * an update to the LUT, clear dsp_lut_en.
-	 */
-	spin_lock(&vop->reg_lock);
-	VOP_REG_SET(vop, common, dsp_lut_en, 0);
-	vop_cfg_done(vop);
-	spin_unlock(&vop->reg_lock);
 
-	/*
-	 * In order to write the LUT to the internal memory,
-	 * we need to first make sure the dsp_lut_en bit is cleared.
-	 */
-	ret = readx_poll_timeout(vop_dsp_lut_is_enabled, vop,
-				 idle, !idle, 5, 30 * 1000);
-	if (ret) {
-		DRM_DEV_ERROR(vop->dev, "display LUT RAM enable timeout!\n");
-		return;
+	if (!state->gamma_lut || !VOP_HAS_REG(vop, common, update_gamma_lut)) {
+		/*
+		 * To disable gamma (gamma_lut is null) or to write
+		 * an update to the LUT, clear dsp_lut_en.
+		 */
+		spin_lock(&vop->reg_lock);
+		VOP_REG_SET(vop, common, dsp_lut_en, 0);
+		vop_cfg_done(vop);
+		spin_unlock(&vop->reg_lock);
+
+		/*
+		 * In order to write the LUT to the internal memory,
+		 * we need to first make sure the dsp_lut_en bit is cleared.
+		 */
+		ret = readx_poll_timeout(vop_dsp_lut_is_enabled, vop,
+					 idle, !idle, 5, 30 * 1000);
+		if (ret) {
+			DRM_DEV_ERROR(vop->dev, "display LUT RAM enable timeout!\n");
+			return;
+		}
+
+		if (!state->gamma_lut)
+			return;
+	} else {
+		/*
+		 * On RK3399 the gamma LUT can updated without clearing dsp_lut_en,
+		 * by setting update_gamma_lut then waiting for lut_buffer_index change
+		 */
+		old_idx = vop_lut_buffer_index(vop);
 	}
-
-	if (!state->gamma_lut)
-		return;
 
 	spin_lock(&vop->reg_lock);
 	vop_crtc_write_gamma_lut(vop, crtc);
 	VOP_REG_SET(vop, common, dsp_lut_en, 1);
+	VOP_REG_SET(vop, common, update_gamma_lut, 1);
 	vop_cfg_done(vop);
 	spin_unlock(&vop->reg_lock);
+
+	if (VOP_HAS_REG(vop, common, update_gamma_lut)) {
+		ret = readx_poll_timeout(vop_lut_buffer_index, vop,
+					 lut_idx, lut_idx != old_idx, 5, 30 * 1000);
+		if (ret) {
+			DRM_DEV_ERROR(vop->dev, "gamma LUT update timeout!\n");
+			return;
+		}
+
+		/*
+		 * update_gamma_lut is auto cleared by HW, but write 0 to clear the bit
+		 * in our backup of the regs.
+		 */
+		spin_lock(&vop->reg_lock);
+		VOP_REG_SET(vop, common, update_gamma_lut, 0);
+		spin_unlock(&vop->reg_lock);
+	}
 }
 
 static void vop_crtc_atomic_begin(struct drm_crtc *crtc,
@@ -1302,14 +1645,6 @@ static void vop_crtc_atomic_enable(struct drm_crtc *crtc,
 		rockchip_drm_set_win_enabled(crtc, true);
 		return;
 	}
-
-	/*
-	 * If we have a GAMMA LUT in the state, then let's make sure
-	 * it's updated. We might be coming out of suspend,
-	 * which means the LUT internal memory needs to be re-written.
-	 */
-	if (crtc->state->gamma_lut)
-		vop_crtc_gamma_set(vop, crtc, old_state);
 
 	mutex_lock(&vop->vop_lock);
 
@@ -1399,8 +1734,17 @@ static void vop_crtc_atomic_enable(struct drm_crtc *crtc,
 
 	clk_set_rate(vop->dclk, adjusted_mode->clock * 1000);
 
-	VOP_REG_SET(vop, common, standby, 0);
+	drm_crtc_vblank_on(crtc);
+
 	mutex_unlock(&vop->vop_lock);
+
+	/*
+	 * If we have a GAMMA LUT in the state, then let's make sure
+	 * it's updated. We might be coming out of suspend,
+	 * which means the LUT internal memory needs to be re-written.
+	 */
+	if (crtc->state->gamma_lut)
+		vop_crtc_gamma_set(vop, crtc, old_state);
 }
 
 static bool vop_fs_irq_is_pending(struct vop *vop)
@@ -1491,12 +1835,21 @@ static void vop_crtc_atomic_flush(struct drm_crtc *crtc,
 	if (WARN_ON(!vop->is_enabled))
 		return;
 
+	if (!vop->iommu_enabled) {
+		vop_crtc_enable_iommu(crtc);
+		vop->iommu_enabled = true;
+	}
+
 	spin_lock(&vop->reg_lock);
 
 	/* Enable AFBC if there is some AFBC window, disable otherwise. */
 	s = to_rockchip_crtc_state(crtc->state);
 	VOP_AFBC_SET(vop, enable, s->enable_afbc);
 	vop_cfg_done(vop);
+
+	/* Ack the DMA transfer of the previous frame (RK3066). */
+	if (VOP_HAS_REG(vop, common, dma_stop))
+		VOP_REG_SET(vop, common, dma_stop, 0);
 
 	spin_unlock(&vop->reg_lock);
 
@@ -1533,6 +1886,7 @@ static void vop_crtc_atomic_flush(struct drm_crtc *crtc,
 }
 
 static const struct drm_crtc_helper_funcs vop_crtc_helper_funcs = {
+	.mode_valid = vop_crtc_mode_valid,
 	.mode_fixup = vop_crtc_mode_fixup,
 	.atomic_check = vop_crtc_atomic_check,
 	.atomic_begin = vop_crtc_atomic_begin,
@@ -1541,11 +1895,6 @@ static const struct drm_crtc_helper_funcs vop_crtc_helper_funcs = {
 	.atomic_disable = vop_crtc_atomic_disable,
 };
 
-static void vop_crtc_destroy(struct drm_crtc *crtc)
-{
-	drm_crtc_cleanup(crtc);
-}
-
 static struct drm_crtc_state *vop_crtc_duplicate_state(struct drm_crtc *crtc)
 {
 	struct rockchip_crtc_state *rockchip_state;
@@ -1553,7 +1902,8 @@ static struct drm_crtc_state *vop_crtc_duplicate_state(struct drm_crtc *crtc)
 	if (WARN_ON(!crtc->state))
 		return NULL;
 
-	rockchip_state = kzalloc(sizeof(*rockchip_state), GFP_KERNEL);
+	rockchip_state = kmemdup(to_rockchip_crtc_state(crtc->state),
+				 sizeof(*rockchip_state), GFP_KERNEL);
 	if (!rockchip_state)
 		return NULL;
 
@@ -1578,7 +1928,10 @@ static void vop_crtc_reset(struct drm_crtc *crtc)
 	if (crtc->state)
 		vop_crtc_destroy_state(crtc, crtc->state);
 
-	__drm_atomic_helper_crtc_reset(crtc, &crtc_state->base);
+	if (crtc_state)
+		__drm_atomic_helper_crtc_reset(crtc, &crtc_state->base);
+	else
+		__drm_atomic_helper_crtc_reset(crtc, NULL);
 }
 
 #ifdef CONFIG_DRM_ANALOGIX_DP
@@ -1649,7 +2002,7 @@ vop_crtc_verify_crc_source(struct drm_crtc *crtc, const char *source_name,
 static const struct drm_crtc_funcs vop_crtc_funcs = {
 	.set_config = drm_atomic_helper_set_config,
 	.page_flip = drm_atomic_helper_page_flip,
-	.destroy = vop_crtc_destroy,
+	.destroy = drm_crtc_cleanup,
 	.reset = vop_crtc_reset,
 	.atomic_duplicate_state = vop_crtc_duplicate_state,
 	.atomic_destroy_state = vop_crtc_destroy_state,
@@ -1862,6 +2215,7 @@ static int vop_create_crtc(struct vop *vop)
 	init_completion(&vop->dsp_hold_completion);
 	init_completion(&vop->line_flag_completion);
 	crtc->port = port;
+	rockchip_register_crtc_funcs(crtc, &private_crtc_funcs);
 
 	ret = drm_self_refresh_helper_init(crtc);
 	if (ret)
@@ -1888,6 +2242,7 @@ static void vop_destroy_crtc(struct vop *vop)
 
 	drm_self_refresh_helper_cleanup(crtc);
 
+	rockchip_unregister_crtc_funcs(crtc);
 	of_node_put(crtc->port);
 
 	/*
@@ -1900,7 +2255,7 @@ static void vop_destroy_crtc(struct vop *vop)
 	 */
 	list_for_each_entry_safe(plane, tmp, &drm_dev->mode_config.plane_list,
 				 head)
-		vop_plane_destroy(plane);
+		drm_plane_cleanup(plane);
 
 	/*
 	 * Destroy CRTC after vop_plane_destroy() since vop_disable_plane()
@@ -1931,7 +2286,7 @@ static int vop_initial(struct vop *vop)
 		return PTR_ERR(vop->dclk);
 	}
 
-	ret = pm_runtime_get_sync(vop->dev);
+	ret = pm_runtime_resume_and_get(vop->dev);
 	if (ret < 0) {
 		DRM_DEV_ERROR(vop->dev, "failed to get pm runtime: %d\n", ret);
 		return ret;
@@ -1956,57 +2311,89 @@ static int vop_initial(struct vop *vop)
 		goto err_disable_hclk;
 	}
 
-	/*
-	 * do hclk_reset, reset all vop registers.
-	 */
-	ahb_rst = devm_reset_control_get(vop->dev, "ahb");
-	if (IS_ERR(ahb_rst)) {
-		DRM_DEV_ERROR(vop->dev, "failed to get ahb reset\n");
-		ret = PTR_ERR(ahb_rst);
-		goto err_disable_aclk;
+	if (VOP_WIN_GET(vop, vop->win[0].data, enable)) {
+		dev_info(vop->dev, "enabled by bootloader\n");
+
+		ret = pm_runtime_get(vop->dev);
+		if (ret < 0) {
+			dev_err(vop->dev, "failed to get runtime\n");
+			pm_runtime_put_sync(vop->dev);
+			goto err_unprepare_dclk;
+		}
+
+		ret = clk_enable(vop->dclk);
+		if (ret < 0) {
+			dev_err(vop->dev, "failed to enable dclk\n");
+			pm_runtime_put_sync(vop->dev);
+			goto err_unprepare_dclk;
+		}
+
+		for (i = 0; i < vop->len; i += sizeof(u32))
+			vop->regsbak[i / 4] = readl_relaxed(vop->regs + i);
+
+		/* HACK: Set initial state for all except win0 (see loop below) */
+		for (i = 1; i < vop->data->win_size; i++) {
+			struct vop_win *vop_win = &vop->win[i];
+			const struct vop_win_data *win = vop_win->data;
+			int channel = i * 2 + 1;
+
+			VOP_WIN_SET(vop, win, channel, (channel + 1) << 4 | channel);
+			vop_win_disable(vop, vop_win);
+			VOP_WIN_SET(vop, win, gate, 1);
+		}
+	} else {
+		/*
+		 * do hclk_reset, reset all vop registers.
+		 */
+		ahb_rst = devm_reset_control_get(vop->dev, "ahb");
+		if (IS_ERR(ahb_rst)) {
+			DRM_DEV_ERROR(vop->dev, "failed to get ahb reset\n");
+			ret = PTR_ERR(ahb_rst);
+			goto err_disable_aclk;
+		}
+		reset_control_assert(ahb_rst);
+		usleep_range(10, 20);
+		reset_control_deassert(ahb_rst);
+
+		VOP_INTR_SET_TYPE(vop, clear, INTR_MASK, 1);
+		VOP_INTR_SET_TYPE(vop, enable, INTR_MASK, 0);
+
+		for (i = 0; i < vop->len; i += sizeof(u32))
+			vop->regsbak[i / 4] = readl_relaxed(vop->regs + i);
+
+		VOP_REG_SET(vop, misc, global_regdone_en, 1);
+		VOP_REG_SET(vop, common, dsp_blank, 0);
+
+		for (i = 0; i < vop->data->win_size; i++) {
+			struct vop_win *vop_win = &vop->win[i];
+			const struct vop_win_data *win = vop_win->data;
+			int channel = i * 2 + 1;
+
+			VOP_WIN_SET(vop, win, channel, (channel + 1) << 4 | channel);
+			vop_win_disable(vop, vop_win);
+			VOP_WIN_SET(vop, win, gate, 1);
+		}
+
+		vop_cfg_done(vop);
+
+		/*
+		 * do dclk_reset, let all config take affect.
+		 */
+		vop->dclk_rst = devm_reset_control_get(vop->dev, "dclk");
+		if (IS_ERR(vop->dclk_rst)) {
+			DRM_DEV_ERROR(vop->dev, "failed to get dclk reset\n");
+			ret = PTR_ERR(vop->dclk_rst);
+			goto err_disable_aclk;
+		}
+		reset_control_assert(vop->dclk_rst);
+		usleep_range(10, 20);
+		reset_control_deassert(vop->dclk_rst);
+
+		clk_disable(vop->hclk);
+		clk_disable(vop->aclk);
+
+		vop->is_enabled = false;
 	}
-	reset_control_assert(ahb_rst);
-	usleep_range(10, 20);
-	reset_control_deassert(ahb_rst);
-
-	VOP_INTR_SET_TYPE(vop, clear, INTR_MASK, 1);
-	VOP_INTR_SET_TYPE(vop, enable, INTR_MASK, 0);
-
-	for (i = 0; i < vop->len; i += sizeof(u32))
-		vop->regsbak[i / 4] = readl_relaxed(vop->regs + i);
-
-	VOP_REG_SET(vop, misc, global_regdone_en, 1);
-	VOP_REG_SET(vop, common, dsp_blank, 0);
-
-	for (i = 0; i < vop->data->win_size; i++) {
-		struct vop_win *vop_win = &vop->win[i];
-		const struct vop_win_data *win = vop_win->data;
-		int channel = i * 2 + 1;
-
-		VOP_WIN_SET(vop, win, channel, (channel + 1) << 4 | channel);
-		vop_win_disable(vop, vop_win);
-		VOP_WIN_SET(vop, win, gate, 1);
-	}
-
-	vop_cfg_done(vop);
-
-	/*
-	 * do dclk_reset, let all config take affect.
-	 */
-	vop->dclk_rst = devm_reset_control_get(vop->dev, "dclk");
-	if (IS_ERR(vop->dclk_rst)) {
-		DRM_DEV_ERROR(vop->dev, "failed to get dclk reset\n");
-		ret = PTR_ERR(vop->dclk_rst);
-		goto err_disable_aclk;
-	}
-	reset_control_assert(vop->dclk_rst);
-	usleep_range(10, 20);
-	reset_control_deassert(vop->dclk_rst);
-
-	clk_disable(vop->hclk);
-	clk_disable(vop->aclk);
-
-	vop->is_enabled = false;
 
 	pm_runtime_put_sync(vop->dev);
 
@@ -2126,8 +2513,8 @@ static int vop_bind(struct device *dev, struct device *master, void *data)
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
 	if (res) {
-		if (!vop_data->lut_size) {
-			DRM_DEV_ERROR(dev, "no gamma LUT size defined\n");
+		if (vop_data->lut_size != 1024 && vop_data->lut_size != 256) {
+			DRM_DEV_ERROR(dev, "unsupported gamma LUT size %d\n", vop_data->lut_size);
 			return -EINVAL;
 		}
 		vop->lut_regs = devm_ioremap_resource(dev, res);
@@ -2169,12 +2556,14 @@ static int vop_bind(struct device *dev, struct device *master, void *data)
 		goto err_disable_pm_runtime;
 
 	if (vop->data->feature & VOP_FEATURE_INTERNAL_RGB) {
-		vop->rgb = rockchip_rgb_init(dev, &vop->crtc, vop->drm_dev);
+		vop->rgb = rockchip_rgb_init(dev, &vop->crtc, vop->drm_dev, 0);
 		if (IS_ERR(vop->rgb)) {
 			ret = PTR_ERR(vop->rgb);
 			goto err_disable_pm_runtime;
 		}
 	}
+
+	rockchip_drm_dma_init_device(drm_dev, dev);
 
 	return 0;
 

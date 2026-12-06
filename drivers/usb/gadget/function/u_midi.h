@@ -17,6 +17,9 @@
 
 struct f_midi_opts {
 	struct usb_function_instance	func_inst;
+	struct config_group		strings_group;
+	struct list_head		string_list;
+
 	int				index;
 	char				*id;
 	bool				id_allocated;
@@ -31,6 +34,22 @@ struct f_midi_opts {
 	 */
 	struct mutex			lock;
 	int				refcnt;
+};
+
+/* User-controlled strings */
+enum {
+	MIDI_STR_INTERFACE,
+	MIDI_STR_FIRST_AVAIL_IDX,
+};
+
+struct f_midi_strings {
+	struct usb_gadget_strings stringtab_dev;
+	struct usb_string strings[MIDI_STR_FIRST_AVAIL_IDX];
+
+	char *interface;
+
+	struct config_group group;
+	struct list_head list;
 };
 
 #endif /* U_MIDI_H */

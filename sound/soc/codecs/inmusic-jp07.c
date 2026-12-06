@@ -322,7 +322,6 @@ static const struct snd_soc_component_driver jp07_codec_component_driver = {
 	.idle_bias_on = 1,
 	.use_pmdown_time = 1,
 	.endianness = 1,
-	.non_legacy_dai_naming = 1,
 };
 
 static int jp07_codec_mute(struct snd_soc_dai *dai, int mute, int direction)
@@ -422,7 +421,7 @@ static int jp07_codec_probe(struct platform_device *pdev)
 		if (PTR_ERR(priv->mute_gpio) == -ENODEV)
 			priv->mute_gpio = NULL;
 		else
-			return PTR_ERR(priv->mute_gpio);
+			ret = PTR_ERR(priv->mute_gpio);
 	}
 
 	/*
@@ -436,7 +435,7 @@ static int jp07_codec_probe(struct platform_device *pdev)
 		if (PTR_ERR(priv->reset_gpio) == -ENODEV)
 			priv->reset_gpio = NULL;
 		else
-			return PTR_ERR(priv->reset_gpio);
+			ret = PTR_ERR(priv->reset_gpio);
 	}
 
 	priv->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_LOW);
@@ -444,7 +443,7 @@ static int jp07_codec_probe(struct platform_device *pdev)
 		if (PTR_ERR(priv->enable_gpio) == -ENODEV)
 			priv->enable_gpio = NULL;
 		else
-			return PTR_ERR(priv->enable_gpio);
+			ret = PTR_ERR(priv->enable_gpio);
 	}
 
 	if (priv->params->always_enabled) {
@@ -464,7 +463,7 @@ done:
 					       &priv->dai, 1);
 }
 
-static int jp07_codec_remove(struct platform_device *pdev)
+static void jp07_codec_remove(struct platform_device *pdev)
 {
 	struct jp07_codec_data *priv = platform_get_drvdata(pdev);
 
@@ -474,7 +473,6 @@ static int jp07_codec_remove(struct platform_device *pdev)
 		msleep(priv->params->reset_delay_ms);
 		gpiod_set_value_cansleep(priv->reset_gpio, 1);
 	}
-	return 0;
 }
 
 static void jp07_codec_shutdown(struct platform_device *pdev)

@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+#include "rk3288-az01.dtsi"
+
+&emmc {
+	mmc-hs200-1_8v;
+};
+
+&gmac {
+	rx_delay = <0x1a>;
+	tx_delay = <0x23>;
+};
+
+&sdmmc {
+	/*
+	 * This is the internal micro-SD port configuration for AZ01b which
+	 * is capable of higher speeds than the original AZ01 and has a
+	 * working card detect pin.
+	 */
+	/delete-property/ broken-cd;
+	cd-gpios = <&gpio2 5 GPIO_ACTIVE_LOW>;
+	sd-uhs-sdr12;
+	sd-uhs-sdr25;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+};

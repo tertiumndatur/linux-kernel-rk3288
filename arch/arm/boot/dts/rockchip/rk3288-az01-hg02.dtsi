@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+#include "rk3288-az01.dtsi"
+#include "rk3288-az01-7in-display.dtsi"
+
+/ {
+	inmusic,product-code = "HG02";
+	inmusic,panel-rotation = <270>;
+
+	sound: sound {
+		compatible = "inmusic,hg02-audio";
+		inmusic,cpu = <&i2s>;
+		inmusic,codec = <&sound_codec>;
+	};
+
+	sound_codec: sound-codec {
+		compatible = "inmusic,hg02-audio-codec";
+		#sound-dai-cells = <0>;
+		clocks = <&cru SCLK_I2S0_OUT>;
+		enable-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+		mute-gpios = <&gpio2 2 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio2 0 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&mute>, <&codec_reset>, <&an_power_en>;
+		pinctrl-names = "default";
+	};
+};
+
+&bcm {
+	status = "disabled";
+};
+
+&gmac {
+	status = "disabled";
+};
+
+&gpu_opp_table {
+	/delete-node/ opp-500000000;
+	/delete-node/ opp-600000000;
+
+	opp-400000000 {
+		opp-hz = /bits/ 64 <400000000>;
+		opp-microvolt = <1250000>;
+	};
+};
+
+&i2c3 {
+	status = "okay";
+};
+
+&i2s {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s0_bus>;
+	status = "okay";
+};
+
+&led1 {
+	linux,default-trigger = "heartbeat";
+};
+
+&mipi_panel {
+	rotation = <270>;
+};
+
+&pinctrl {
+	pinctrl-names = "default";
+	pinctrl-0 = <
+		&main_out_pad_enable
+		&fx_in_pad_enable
+		&external_amp_t
+		&external_amp_r
+	>;
+
+	gpios {
+		main_out_pad_enable: main-out-pad-enable {
+			rockchip,pins = <5 RK_PB2 RK_FUNC_GPIO &pcfg_output_low>;
+		};
+
+		fx_in_pad_enable: fx-in-pad-enable {
+			rockchip,pins = <5 RK_PB3 RK_FUNC_GPIO &pcfg_output_low>;
+		};
+
+		external_amp_t: external-amp-t {
+			rockchip,pins = <2 RK_PA4 RK_FUNC_GPIO &pcfg_output_low>;
+		};
+
+		external_amp_r: external-amp-r {
+			rockchip,pins = <2 RK_PA3 RK_FUNC_GPIO &pcfg_output_low>;
+		};
+	};
+
+	i2s0 {
+		i2s0_bus: i2s0-bus {
+			rockchip,pins = <6 RK_PA0 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA1 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA2 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA3 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA4 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA5 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA6 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA7 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PB0 1 &pcfg_pull_none_4ma_fast>;
+		};
+	};
+
+	sound-codec {
+		an_power_en: an-power-en {
+			rockchip,pins = <2 RK_PA1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_reset: codec-reset {
+			rockchip,pins = <2 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		mute: mute {
+			rockchip,pins = <2 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+&sdio0 {
+	status = "disabled";
+};
+
+&sdmmc {
+	status = "disabled";
+};
+
+&tsadc {
+	rockchip,hw-tshut-temp = <115000>;
+};
+
+&uart0 {
+	status = "disabled";
+};
+
+&usb_host1 {
+	status = "okay";
+};
+
+&usb_otg {
+	status = "disabled";
+};
+
+&usb_otg_mux {
+	status = "okay";
+};
+
+&vcc_sata {
+	/delete-property/ regulator-always-on;
+};

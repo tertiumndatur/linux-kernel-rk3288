@@ -61,7 +61,7 @@ static unsigned long model_static_power(unsigned long voltage)
 	if (gpu_tz) {
 		int ret;
 
-		ret = gpu_tz->ops->get_temp(gpu_tz, &temperature);
+		ret = thermal_zone_get_temp(gpu_tz, &temperature);
 		if (ret) {
 			pr_warn_ratelimited("Error reading temperature for gpu thermal zone: %d\n",
 					ret);

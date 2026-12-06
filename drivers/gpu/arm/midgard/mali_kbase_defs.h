@@ -954,7 +954,7 @@ struct kbase_mem_pool {
 	size_t              max_size;
 	spinlock_t          pool_lock;
 	struct list_head    page_list;
-	struct shrinker     reclaim;
+	struct shrinker     *reclaim;
 
 	struct kbase_mem_pool *next_pool;
 };
@@ -1362,7 +1362,7 @@ struct kbase_context {
 
 	struct kbase_mem_pool mem_pool;
 
-	struct shrinker         reclaim;
+	struct shrinker         *reclaim;
 	struct list_head        evict_list;
 	struct mutex            evict_lock;
 

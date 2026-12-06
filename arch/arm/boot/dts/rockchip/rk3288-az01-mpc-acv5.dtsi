@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+#include "rk3288-az01-mpc.dtsi"
+#include "rk3288-az01-10in-display.dtsi"
+
+/ {
+	inmusic,product-code = "ACV5";
+	inmusic,panel-rotation = <90>;
+};
+
+&mipi_backlight {
+	default-brightness-level = <183>;
+	pwms = <&pwm1 0 40000 0>;
+};
+
+&mipi_panel {
+	rotation = <90>;
+};
+
+&usb5537 {
+	smsc,config-file = /incbin/("rk3288-az01-acv5.usbcfg");
+};

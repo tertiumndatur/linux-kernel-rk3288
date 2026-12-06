@@ -8,6 +8,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/i2c.h>
 #include <linux/err.h>
@@ -84,7 +85,8 @@
 #define	ACT8846_REG12_CTRL	0xa1
 #define	ACT8846_REG13_CTRL	0xb1
 #define	ACT8846_GLB_OFF_CTRL	0xc3
-#define	ACT8846_OFF_SYSMASK	0x18
+#define	ACT8846_OFFSYSCLR	BIT(3)
+#define	ACT8846_OFFSYS		BIT(4)
 
 /*
  * ACT8865 Global Register Map.
@@ -143,8 +145,6 @@
 
 struct act8865 {
 	struct regmap *regmap;
-	int off_reg;
-	int off_mask;
 };
 
 static const struct regmap_range act8600_reg_ranges[] = {
@@ -573,12 +573,34 @@ static struct act8865_regulator_data *act8865_get_regulator_data(
 }
 
 static struct i2c_client *act8865_i2c_client;
+static void act8846_power_off(void)
+{
+	struct act8865 *act8865;
+
+	act8865 = i2c_get_clientdata(act8865_i2c_client);
+
+	/*
+	 * If PWR_KEY is held in the these i2c writes will fail to turn off
+	 * the device and we will continue running, so we wait for a bit and
+	 * then try again.  Eventually the user will get bored holding down
+	 * the power button and this will succeed!
+	 */
+	for (;;) {
+		regmap_write(act8865->regmap, ACT8846_GLB_OFF_CTRL,
+			     ACT8846_OFFSYSCLR);
+		regmap_write(act8865->regmap, ACT8846_GLB_OFF_CTRL,
+			     ACT8846_OFFSYSCLR | ACT8846_OFFSYS);
+
+		mdelay(10);
+	}
+}
+
 static void act8865_power_off(void)
 {
 	struct act8865 *act8865;
 
 	act8865 = i2c_get_clientdata(act8865_i2c_client);
-	regmap_write(act8865->regmap, act8865->off_reg, act8865->off_mask);
+	regmap_write(act8865->regmap, ACT8865_SYS_CTRL, ACT8865_MSTROFF);
 	while (1);
 }
 
@@ -643,7 +665,7 @@ static int act8600_charger_probe(struct device *dev, struct regmap *regmap)
 	struct power_supply *charger;
 	struct power_supply_config cfg = {
 		.drv_data = regmap,
-		.of_node = dev->of_node,
+		.fwnode = dev_fwnode(dev),
 	};
 
 	charger = devm_power_supply_register(dev, &act8600_charger_desc, &cfg);
@@ -651,9 +673,9 @@ static int act8600_charger_probe(struct device *dev, struct regmap *regmap)
 	return PTR_ERR_OR_ZERO(charger);
 }
 
-static int act8865_pmic_probe(struct i2c_client *client,
-			      const struct i2c_device_id *i2c_id)
+static int act8865_pmic_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *i2c_id = i2c_client_get_device_id(client);
 	const struct regulator_desc *regulators;
 	struct act8865_platform_data *pdata = NULL;
 	struct device *dev = &client->dev;
@@ -661,7 +683,7 @@ static int act8865_pmic_probe(struct i2c_client *client,
 	struct act8865 *act8865;
 	const struct regmap_config *regmap_config;
 	unsigned long type;
-	int off_reg, off_mask;
+	void (*power_off)(void);
 	int voltage_select = 0;
 
 	if (dev->of_node) {
@@ -673,9 +695,7 @@ static int act8865_pmic_probe(struct i2c_client *client,
 
 		type = (unsigned long) id->data;
 
-		voltage_select = !!of_get_property(dev->of_node,
-						   "active-semi,vsel-high",
-						   NULL);
+		voltage_select = of_property_read_bool(dev->of_node, "active-semi,vsel-high");
 	} else {
 		type = i2c_id->driver_data;
 		pdata = dev_get_platdata(dev);
@@ -686,15 +706,13 @@ static int act8865_pmic_probe(struct i2c_client *client,
 		regulators = act8600_regulators;
 		num_regulators = ARRAY_SIZE(act8600_regulators);
 		regmap_config = &act8600_regmap_config;
-		off_reg = -1;
-		off_mask = -1;
+		power_off = NULL;
 		break;
 	case ACT8846:
 		regulators = act8846_regulators;
 		num_regulators = ARRAY_SIZE(act8846_regulators);
 		regmap_config = &act8865_regmap_config;
-		off_reg = ACT8846_GLB_OFF_CTRL;
-		off_mask = ACT8846_OFF_SYSMASK;
+		power_off = act8846_power_off;
 		break;
 	case ACT8865:
 		if (voltage_select) {
@@ -705,8 +723,7 @@ static int act8865_pmic_probe(struct i2c_client *client,
 			num_regulators = ARRAY_SIZE(act8865_regulators);
 		}
 		regmap_config = &act8865_regmap_config;
-		off_reg = ACT8865_SYS_CTRL;
-		off_mask = ACT8865_MSTROFF;
+		power_off = act8865_power_off;
 		break;
 	default:
 		dev_err(dev, "invalid device id %lu\n", type);
@@ -725,11 +742,9 @@ static int act8865_pmic_probe(struct i2c_client *client,
 	}
 
 	if (of_device_is_system_power_controller(dev->of_node)) {
-		if (!pm_power_off && (off_reg > 0)) {
+		if (!pm_power_off && power_off) {
 			act8865_i2c_client = client;
-			act8865->off_reg = off_reg;
-			act8865->off_mask = off_mask;
-			pm_power_off = act8865_power_off;
+			pm_power_off = power_off;
 		} else {
 			dev_err(dev, "Failed to set poweroff capability, already defined\n");
 		}
@@ -789,6 +804,7 @@ MODULE_DEVICE_TABLE(i2c, act8865_ids);
 static struct i2c_driver act8865_pmic_driver = {
 	.driver	= {
 		.name	= "act8865",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 	.probe		= act8865_pmic_probe,
 	.id_table	= act8865_ids,

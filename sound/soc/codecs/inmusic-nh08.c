@@ -137,7 +137,6 @@ static const struct snd_soc_component_driver nh08_codec_component_driver = {
 	.suspend_bias_off = 1,
 	.use_pmdown_time = 1,
 	.endianness = 1,
-	.non_legacy_dai_naming = 1,
 };
 
 static const struct snd_soc_dai_ops nh08_codec_dai_ops = {

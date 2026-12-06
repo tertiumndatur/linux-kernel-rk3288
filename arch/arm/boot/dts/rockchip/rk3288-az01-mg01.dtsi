@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+#include "rk3288-az01.dtsi"
+#include "rk3288-az01-7in-display.dtsi"
+#include "rk3288-az01-usb-mux.dtsi"
+
+/ {
+	inmusic,product-code = "MG01";
+	inmusic,panel-rotation = <270>;
+
+	sound: sound {
+		compatible = "inmusic,mg01-audio";
+		clksel0-gpios = <&gpio6 11 GPIO_ACTIVE_HIGH>;
+		clksel1-gpios = <&gpio6 8 GPIO_ACTIVE_HIGH>;
+		inmusic,cpu = <&i2s>;
+		inmusic,codec = <&sound_codec>;
+		inmusic,master-slave-gpios = <&gpio6 11 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&codec_master_slave>;
+		pinctrl-1 = <&codec_clksel>;
+		pinctrl-2 = <&i2s0_mclk>;
+		pinctrl-names = "default", "codec-clk-master", "codec-clk-slave";
+	};
+
+	sound_codec: sound-codec {
+		compatible = "inmusic,mg01-audio-codec";
+		#sound-dai-cells = <0>;
+		clocks = <&cru SCLK_I2S0_OUT>;
+		enable-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+		mute-gpios = <&gpio2 2 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio2 0 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&mute>, <&codec_reset>, <&an_power_en>;
+		pinctrl-names = "default";
+	};
+};
+
+&bcm {
+	status = "disabled";
+};
+
+&gmac {
+	status = "disabled";
+};
+
+&i2c3 {
+	status = "okay";
+};
+
+&i2s {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s0_bus>;
+	status = "okay";
+};
+
+&led1 {
+	linux,default-trigger = "heartbeat";
+};
+
+&mipi_panel {
+	rotation = <270>;
+};
+
+&usb_mux {
+	default-state = "internal";
+};
+
+&pinctrl {
+	i2s0 {
+		i2s0_bus: i2s0-bus {
+			rockchip,pins = <6 RK_PA0 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA1 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA2 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA3 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA4 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA5 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA6 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA7 1 &pcfg_pull_none_4ma_slow>;
+		};
+
+		i2s0_mclk: i2s0-mclk {
+			rockchip,pins = <6 RK_PB0 1 &pcfg_pull_none_4ma_fast>;
+		};
+	};
+
+	sound-codec {
+		an_power_en: an-power-en {
+			rockchip,pins = <2 RK_PA1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_clksel: codec-clksel {
+			rockchip,pins = <6 RK_PB3 RK_FUNC_GPIO &pcfg_pull_none>,
+					<6 RK_PB0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_master_slave: codec-master-slave {
+			rockchip,pins = <6 RK_PB3 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+
+		codec_reset: codec-reset {
+			rockchip,pins = <2 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		mute: mute {
+			rockchip,pins = <2 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+&sdio0 {
+	status = "disabled";
+};
+
+&sdmmc {
+	status = "disabled";
+};
+
+&tsadc {
+	rockchip,hw-tshut-temp = <115000>;
+};
+
+&uart0 {
+	status = "disabled";
+};
+
+&usb_host1 {
+	status = "okay";
+};
+
+&usb5537 {
+	smsc,config-file = /incbin/("rk3288-az01-mg01.usbcfg");
+};

@@ -847,9 +847,8 @@ void kbase_jm_wait_for_zero_jobs(struct kbase_context *kctx)
 	struct zap_reset_data reset_data;
 	unsigned long flags;
 
-	hrtimer_init_on_stack(&reset_data.timer, CLOCK_MONOTONIC,
-							HRTIMER_MODE_REL);
-	reset_data.timer.function = zap_timeout_callback;
+	hrtimer_setup_on_stack(&reset_data.timer, zap_timeout_callback,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	spin_lock_init(&reset_data.lock);
 
@@ -922,10 +921,8 @@ int kbase_job_slot_init(struct kbase_device *kbdev)
 	INIT_WORK(&kbdev->hwaccess.backend.reset_work,
 						kbasep_reset_timeout_worker);
 
-	hrtimer_init(&kbdev->hwaccess.backend.reset_timer, CLOCK_MONOTONIC,
-							HRTIMER_MODE_REL);
-	kbdev->hwaccess.backend.reset_timer.function =
-						kbasep_reset_timer_callback;
+	hrtimer_setup(&kbdev->hwaccess.backend.reset_timer, kbasep_reset_timer_callback,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 #endif
 
 	return 0;

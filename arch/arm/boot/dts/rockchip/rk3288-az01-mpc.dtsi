@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+#include "rk3288-az01.dtsi"
+#include "rk3288-az01-usb-mux.dtsi"
+
+/ {
+	chosen {
+		inmusic,internal-sd-fitted;
+	};
+};
+
+&led1 {
+	linux,default-trigger = "heartbeat";
+};
+
+&sdmmc {
+	rockchip,default-sample-phase = <180>;
+};
+
+&sdmmc_clk {
+	rockchip,pins = <6 RK_PC4 1 &pcfg_pull_none_12ma_slow>;
+};
+
+&tsadc {
+	rockchip,hw-tshut-temp = <115000>;
+};
+
+&usb_mux {
+	default-state = "internal";
+};

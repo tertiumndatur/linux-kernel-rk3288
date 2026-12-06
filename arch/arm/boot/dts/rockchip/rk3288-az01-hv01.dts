@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az01-hv01.dtsi"
+
+/ {
+	model = "HeadRush Core";
+	compatible = "inmusic,hv01", "inmusic,az01", "rockchip,rk3288";
+};

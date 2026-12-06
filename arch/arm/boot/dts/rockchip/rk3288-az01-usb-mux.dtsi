@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * AZ01 fragment for onboard USB hub and mux setup.
+ */
+
+/ {
+	usb_mux: usb-mux {
+		compatible = "virtual-mux";
+		default-state = "internal";
+		post-switch-delay-ms = <1000>;
+		switch-delay-ms = <25>;
+		status = "okay";
+
+		state-internal {
+			fragment@0 {
+				target = <&sata_reset_asserted>;
+				__overlay__ {
+					status = "disabled";
+				};
+			};
+
+			fragment@1 {
+				target = <&usb5537>;
+				usb_internal_overlay: __overlay__ {
+					pinctrl-names = "default";
+					pinctrl-0 = <&usb_reset_pin &usb_sel_int>;
+					status = "okay";
+				};
+			};
+
+			fragment@2 {
+				target = <&sata_reset_deasserted>;
+				__overlay__ {
+					status = "okay";
+				};
+			};
+		};
+
+		state-external {
+			fragment@0 {
+				target = <&sata_reset_asserted>;
+				__overlay__ {
+					status = "disabled";
+				};
+			};
+
+			fragment@1 {
+				target = <&usb5537>;
+				__overlay__ {
+					pinctrl-names = "default";
+					pinctrl-0 = <&usb_reset_pin &usb_sel_ext>;
+					status = "okay";
+				};
+			};
+
+			fragment@2 {
+				target = <&sata_reset_deasserted>;
+				__overlay__ {
+					status = "okay";
+				};
+			};
+		};
+	};
+};
+
+&gpio7 {
+	sata_reset_asserted: sata-reset-asserted {
+		gpio-hog;
+		gpios = <RK_PC5 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "sata_reset";
+	};
+
+	sata_reset_deasserted: sata-reset-deasserted {
+		gpio-hog;
+		gpios = <RK_PC5 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "sata_reset";
+		status = "disabled";
+	};
+};
+
+&i2c1 {
+	status = "okay";
+
+	usb5537: usb5537@2d {
+		compatible = "smsc,usb5537b";
+		reg = <0x2d>;
+		reset-gpios = <&gpio7 2 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&usb_reset_pin>;
+
+		status = "disabled";
+	};
+};
+
+&pinctrl {
+	sata {
+		sata_reset: sata-reset {
+			rockchip,pins = <7 RK_PC5 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+
+	usb_hub: usb-hub {
+		usb_reset_pin: usb-reset-pin {
+			/*
+			 * This needs to be driven at 2ma to override the pull
+			 * from a debug UART connection.
+			 */
+			rockchip,pins = <7 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none_2ma>;
+		};
+
+		usb_mux_sel: usb-mux-sel {
+			rockchip,pins = <8 RK_PA1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		usb_sel_int: usb-sel-int {
+			rockchip,pins = <8 RK_PA1 RK_FUNC_GPIO &pcfg_output_high>;
+		};
+
+		usb_sel_ext: usb-sel-ext {
+			rockchip,pins = <8 RK_PA1 RK_FUNC_GPIO &pcfg_output_low>;
+		};
+	};
+};

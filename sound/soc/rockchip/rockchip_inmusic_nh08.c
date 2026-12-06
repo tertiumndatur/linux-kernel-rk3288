@@ -74,7 +74,7 @@ static int nh08_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct inmusic_nh08 *priv = snd_soc_card_get_drvdata(rtd->card);
 	const struct inmusic_nh08_machine_data *machine = priv->machine;
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	unsigned int channels = params_channels(params);
 	unsigned int rate = params_rate(params);
 	int mclk = rate * 512;
@@ -83,7 +83,7 @@ static int nh08_hw_params(struct snd_pcm_substream *substream,
 		return -EINVAL;
 
 	for (i = 0; i < rtd->dai_link->num_codecs; i++) {
-		struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, i);
+		struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, i);
 
 		ret = snd_soc_dai_set_sysclk(codec_dai, 0, mclk, SND_SOC_CLOCK_IN);
 		if (ret < 0 && ret != -ENOTSUPP) {
@@ -97,7 +97,7 @@ static int nh08_hw_params(struct snd_pcm_substream *substream,
 		unsigned int master_channels = channels;
 		unsigned int speaker_channels;
 
-		speaker_dai_drv = asoc_rtd_to_codec(rtd, 1)->driver;
+		speaker_dai_drv = snd_soc_rtd_to_codec(rtd, 1)->driver;
 
 		if (master_channels > machine->master_channels)
 			master_channels = machine->master_channels;
@@ -116,9 +116,12 @@ static int nh08_hw_params(struct snd_pcm_substream *substream,
 		 */
 		speaker_dai_drv->playback.channels_min = speaker_channels;
 
-		/* Linux 5.15 uses the codec DAI tx_mask for playback slots. */
-		asoc_rtd_to_codec(rtd, 0)->tx_mask = (1U << master_channels) - 1;
-		asoc_rtd_to_codec(rtd, 1)->tx_mask = ((1U << speaker_channels) - 1) << 4;
+		snd_soc_dai_tdm_mask_set(snd_soc_rtd_to_codec(rtd, 0),
+					 SNDRV_PCM_STREAM_PLAYBACK,
+					 (1U << master_channels) - 1);
+		snd_soc_dai_tdm_mask_set(snd_soc_rtd_to_codec(rtd, 1),
+					 SNDRV_PCM_STREAM_PLAYBACK,
+					 ((1U << speaker_channels) - 1) << 4);
 	}
 
 	ret = snd_soc_dai_set_sysclk(cpu_dai, 0, mclk, SND_SOC_CLOCK_OUT);
@@ -142,7 +145,7 @@ static int nh08_hw_free(struct snd_pcm_substream *substream)
 			unsigned int i;
 
 			for (i = 0; i < rtd->dai_link->num_codecs; i++)
-				snd_soc_dai_set_sysclk(asoc_rtd_to_codec(rtd, i),
+				snd_soc_dai_set_sysclk(snd_soc_rtd_to_codec(rtd, i),
 						       0, 0, SND_SOC_CLOCK_IN);
 		}
 	} else
@@ -161,7 +164,7 @@ static int nh08_machine_init(struct snd_soc_pcm_runtime *rtd)
 	struct snd_soc_card *card = rtd->card;
 	struct inmusic_nh08 *priv = snd_soc_card_get_drvdata(card);
 	const struct inmusic_nh08_machine_data *machine = priv->machine;
-	struct snd_soc_dai_driver *cpu_dai_drv = asoc_rtd_to_cpu(rtd, 0)->driver;
+	struct snd_soc_dai_driver *cpu_dai_drv = snd_soc_rtd_to_cpu(rtd, 0)->driver;
 
 	priv->link.dai_fmt = SND_SOC_DAIFMT_I2S |
 			     SND_SOC_DAIFMT_NB_NF |
@@ -192,15 +195,6 @@ static const struct of_device_id nh08_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, nh08_of_match);
 
-static void nh08_put_nodes(void *data)
-{
-	struct inmusic_nh08 *priv = data;
-
-	of_node_put(priv->cpu.of_node);
-	of_node_put(priv->codecs[0].of_node);
-	of_node_put(priv->codecs[1].of_node);
-}
-
 static int nh08_machine_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -220,10 +214,6 @@ static int nh08_machine_probe(struct platform_device *pdev)
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
-
-	ret = devm_add_action_or_reset(dev, nh08_put_nodes, priv);
-	if (ret)
-		return ret;
 
 	priv->machine = machine;
 

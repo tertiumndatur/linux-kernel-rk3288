@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az01-mg01.dtsi"
+
+/ {
+	model = "Eleven";
+	compatible = "inmusic,mg01", "inmusic,az01", "rockchip,rk3288-c", "rockchip,rk3288";
+};
+
+#include "rk3288-c.dtsi"

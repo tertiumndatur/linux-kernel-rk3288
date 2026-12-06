@@ -1118,7 +1118,6 @@ static const struct snd_soc_component_driver tas5805m_component_driver = {
 	.num_dapm_routes = ARRAY_SIZE(tas5805m_dapm_routes),
 	.use_pmdown_time = 1,
 	.endianness = 1,
-	.non_legacy_dai_naming = 1,
 };
 
 static const struct snd_soc_dai_ops tas5805m_dai_ops = {
@@ -1235,7 +1234,7 @@ static struct i2c_driver tas5805m_i2c_driver = {
 		.name = "tas5805m",
 		.of_match_table = of_match_ptr(tas5805m_of_match),
 	},
-	.probe_new = tas5805m_probe,
+	.probe = tas5805m_probe,
 	.id_table = tas5805m_id_table,
 };
 

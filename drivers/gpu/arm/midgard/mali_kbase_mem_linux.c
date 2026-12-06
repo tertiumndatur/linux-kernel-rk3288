@@ -417,7 +417,7 @@ unsigned long kbase_mem_evictable_reclaim_count_objects(struct shrinker *s,
 	struct kbase_mem_phy_alloc *alloc;
 	unsigned long pages = 0;
 
-	kctx = container_of(s, struct kbase_context, reclaim);
+	kctx = s->private_data;
 
 	mutex_lock(&kctx->evict_lock);
 
@@ -456,7 +456,7 @@ unsigned long kbase_mem_evictable_reclaim_scan_objects(struct shrinker *s,
 	struct kbase_mem_phy_alloc *tmp;
 	unsigned long freed = 0;
 
-	kctx = container_of(s, struct kbase_context, reclaim);
+	kctx = s->private_data;
 	mutex_lock(&kctx->evict_lock);
 
 	list_for_each_entry_safe(alloc, tmp, &kctx->evict_list, evict_node) {
@@ -517,26 +517,20 @@ int kbase_mem_evictable_init(struct kbase_context *kctx)
 	INIT_LIST_HEAD(&kctx->evict_list);
 	mutex_init(&kctx->evict_lock);
 
-	/* Register shrinker */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0)
-	kctx->reclaim.shrink = kbase_mem_evictable_reclaim_shrink;
-#else
-	kctx->reclaim.count_objects = kbase_mem_evictable_reclaim_count_objects;
-	kctx->reclaim.scan_objects = kbase_mem_evictable_reclaim_scan_objects;
-#endif
-	kctx->reclaim.seeks = DEFAULT_SEEKS;
-	/* Kernel versions prior to 3.1 :
-	 * struct shrinker does not define batch */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0)
-	kctx->reclaim.batch = 0;
-#endif
-	register_shrinker(&kctx->reclaim);
+	kctx->reclaim = shrinker_alloc(0, "mali-evict");
+	if (!kctx->reclaim)
+		return -ENOMEM;
+	kctx->reclaim->private_data = kctx;
+	kctx->reclaim->count_objects = kbase_mem_evictable_reclaim_count_objects;
+	kctx->reclaim->scan_objects = kbase_mem_evictable_reclaim_scan_objects;
+	kctx->reclaim->seeks = DEFAULT_SEEKS;
+	shrinker_register(kctx->reclaim);
 	return 0;
 }
 
 void kbase_mem_evictable_deinit(struct kbase_context *kctx)
 {
-	unregister_shrinker(&kctx->reclaim);
+	shrinker_free(kctx->reclaim);
 }
 
 struct kbase_mem_zone_cache_entry {
@@ -649,8 +643,8 @@ static void kbase_mem_evictable_mark_reclaim(struct kbase_mem_phy_alloc *alloc)
 	if (err == 0) {
 		/* Bulk update all the zones */
 		list_for_each_entry(zone_cache, &alloc->zone_cache, zone_node) {
-			zone_page_state_add(zone_cache->count,
-					zone_cache->zone, NR_SLAB_RECLAIMABLE_B);
+			mod_node_page_state(zone_cache->zone->zone_pgdat,
+					NR_KERNEL_MISC_RECLAIMABLE, zone_cache->count);
 		}
 	} else {
 		/* Fall-back to page by page updates */
@@ -660,7 +654,7 @@ static void kbase_mem_evictable_mark_reclaim(struct kbase_mem_phy_alloc *alloc)
 			struct page *p = phys_to_page(alloc->pages[i]);
 			struct zone *zone = page_zone(p);
 
-			zone_page_state_add(1, zone, NR_SLAB_RECLAIMABLE_B);
+			mod_node_page_state(zone->zone_pgdat, NR_KERNEL_MISC_RECLAIMABLE, 1);
 		}
 	}
 
@@ -700,8 +694,8 @@ void kbase_mem_evictable_unmark_reclaim(struct kbase_mem_phy_alloc *alloc)
 	if (err == 0) {
 		/* Bulk update all the zones */
 		list_for_each_entry(zone_cache, &alloc->zone_cache, zone_node) {
-			zone_page_state_add(-zone_cache->count,
-					zone_cache->zone, NR_SLAB_RECLAIMABLE_B);
+			mod_node_page_state(zone_cache->zone->zone_pgdat,
+					NR_KERNEL_MISC_RECLAIMABLE, -(long)zone_cache->count);
 		}
 	} else {
 		/* Fall-back to page by page updates */
@@ -711,7 +705,7 @@ void kbase_mem_evictable_unmark_reclaim(struct kbase_mem_phy_alloc *alloc)
 			struct page *p = phys_to_page(alloc->pages[i]);
 			struct zone *zone = page_zone(p);
 
-			zone_page_state_add(-1, zone, NR_SLAB_RECLAIMABLE_B);
+			mod_node_page_state(zone->zone_pgdat, NR_KERNEL_MISC_RECLAIMABLE, -1);
 		}
 	}
 
@@ -1210,7 +1204,7 @@ static struct kbase_va_region *kbase_mem_from_user_buffer(
 	/* (as part of the external resources handling code) */
 	faulted_pages = get_user_pages(address, *va_pages,
 			(reg->flags & KBASE_REG_GPU_WR) ? FOLL_WRITE : 0,
-			NULL, NULL);
+			NULL);
 	KBASE_MM_UP_READ(current->mm);
 
 	if (IS_ENABLED(CONFIG_MALI_VERBOSE_LOG))
@@ -1228,7 +1222,7 @@ static struct kbase_va_region *kbase_mem_from_user_buffer(
 	reg->gpu_alloc->imported.user_buf.pages = kmalloc_array(faulted_pages,
 			sizeof(struct page *), GFP_KERNEL);
 	reg->gpu_alloc->imported.user_buf.mm = current->mm;
-	atomic_inc(&current->mm->mm_count);
+	mmgrab(current->mm);
 
 	if (!reg->gpu_alloc->imported.user_buf.pages)
 		goto no_page_array;
@@ -1905,9 +1899,9 @@ static int kbase_cpu_mmap(struct kbase_va_region *reg, struct vm_area_struct *vm
 	 */
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 7, 0))
-	vma->vm_flags |= VM_DONTCOPY | VM_DONTDUMP | VM_DONTEXPAND | VM_IO;
+	vm_flags_set(vma, VM_DONTCOPY | VM_DONTDUMP | VM_DONTEXPAND | VM_IO);
 #else
-	vma->vm_flags |= VM_DONTCOPY | VM_DONTEXPAND | VM_RESERVED | VM_IO;
+	vm_flags_set(vma, VM_DONTCOPY | VM_DONTEXPAND | VM_RESERVED | VM_IO);
 #endif
 	vma->vm_ops = &kbase_vm_ops;
 	vma->vm_private_data = map;
@@ -1928,7 +1922,7 @@ static int kbase_cpu_mmap(struct kbase_va_region *reg, struct vm_area_struct *vm
 	if (!kaddr) {
 		unsigned long addr = vma->vm_start + aligned_offset;
 
-		vma->vm_flags |= VM_PFNMAP;
+		vm_flags_set(vma, VM_PFNMAP);
 		for (i = 0; i < nr_pages; i++) {
 			unsigned long pfn = PFN_DOWN(page_array[i + start_off]);
 
@@ -1942,7 +1936,7 @@ static int kbase_cpu_mmap(struct kbase_va_region *reg, struct vm_area_struct *vm
 	} else {
 		WARN_ON(aligned_offset);
 		/* MIXEDMAP so we can vfree the kaddr early and not track it after map time */
-		vma->vm_flags |= VM_MIXEDMAP;
+		vm_flags_set(vma, VM_MIXEDMAP);
 		/* vmalloc remaping is easy... */
 		err = remap_vmalloc_range(vma, kaddr, 0);
 		WARN_ON(err);
@@ -2035,7 +2029,7 @@ static int kbase_trace_buffer_mmap(struct kbase_context *kctx, struct vm_area_st
 	*reg = new_reg;
 
 	/* map read only, noexec */
-	vma->vm_flags &= ~(VM_WRITE | VM_MAYWRITE | VM_EXEC | VM_MAYEXEC);
+	vm_flags_clear(vma, VM_WRITE | VM_MAYWRITE | VM_EXEC | VM_MAYEXEC);
 	/* the rest of the flags is added by the cpu_mmap handler */
 
 	dev_dbg(kctx->kbdev->dev, "%s done\n", __func__);
@@ -2147,7 +2141,7 @@ int kbase_mmap(struct file *file, struct vm_area_struct *vma)
 			 vma->vm_flags);
 
 	/* strip away corresponding VM_MAY% flags to the VM_% flags requested */
-	vma->vm_flags &= ~((vma->vm_flags & (VM_READ | VM_WRITE)) << 4);
+	vm_flags_clear(vma, (vma->vm_flags & (VM_READ | VM_WRITE)) << 4);
 
 	if (0 == nr_pages) {
 		err = -EINVAL;
@@ -2623,11 +2617,11 @@ static int kbase_tracking_page_setup(struct kbase_context *kctx, struct vm_area_
 	spin_unlock(&kctx->mm_update_lock);
 
 	/* no real access */
-	vma->vm_flags &= ~(VM_READ | VM_MAYREAD | VM_WRITE | VM_MAYWRITE | VM_EXEC | VM_MAYEXEC);
+	vm_flags_clear(vma, VM_READ | VM_MAYREAD | VM_WRITE | VM_MAYWRITE | VM_EXEC | VM_MAYEXEC);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 7, 0))
-	vma->vm_flags |= VM_DONTCOPY | VM_DONTEXPAND | VM_DONTDUMP | VM_IO;
+	vm_flags_set(vma, VM_DONTCOPY | VM_DONTEXPAND | VM_DONTDUMP | VM_IO);
 #else
-	vma->vm_flags |= VM_DONTCOPY | VM_DONTEXPAND | VM_RESERVED | VM_IO;
+	vm_flags_set(vma, VM_DONTCOPY | VM_DONTEXPAND | VM_RESERVED | VM_IO);
 #endif
 	vma->vm_ops = &kbase_vm_special_ops;
 	vma->vm_private_data = kctx;

@@ -2128,7 +2128,7 @@ static int kbase_jd_user_buf_map(struct kbase_context *kctx,
 	pinned_pages = get_user_pages_remote(mm,
 			address,
 			alloc->imported.user_buf.nr_pages,
-			gup_flags, pages, NULL, NULL);
+			gup_flags, pages, NULL);
 #endif
 
 	if (pinned_pages <= 0)
@@ -2231,7 +2231,7 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 	KBASE_DEBUG_ASSERT(alloc->type == KBASE_MEM_TYPE_IMPORTED_UMM);
 	KBASE_DEBUG_ASSERT(NULL == alloc->imported.umm.sgt);
 
-	sgt = dma_buf_map_attachment(alloc->imported.umm.dma_attachment,
+	sgt = dma_buf_map_attachment_unlocked(alloc->imported.umm.dma_attachment,
 			DMA_BIDIRECTIONAL);
 
 	if (IS_ERR_OR_NULL(sgt))
@@ -2327,7 +2327,7 @@ static int kbase_jd_umm_map(struct kbase_context *kctx,
 err_teardown_orig_pages:
 	kbase_mmu_teardown_pages(kctx, reg->start_pfn, count);
 err_unmap_attachment:
-	dma_buf_unmap_attachment(alloc->imported.umm.dma_attachment,
+	dma_buf_unmap_attachment_unlocked(alloc->imported.umm.dma_attachment,
 			alloc->imported.umm.sgt, DMA_BIDIRECTIONAL);
 	alloc->imported.umm.sgt = NULL;
 	alloc->nents = 0;
@@ -2342,7 +2342,7 @@ static void kbase_jd_umm_unmap(struct kbase_context *kctx,
 	KBASE_DEBUG_ASSERT(alloc);
 	KBASE_DEBUG_ASSERT(alloc->imported.umm.dma_attachment);
 	KBASE_DEBUG_ASSERT(alloc->imported.umm.sgt);
-	dma_buf_unmap_attachment(alloc->imported.umm.dma_attachment,
+	dma_buf_unmap_attachment_unlocked(alloc->imported.umm.dma_attachment,
 	    alloc->imported.umm.sgt, DMA_BIDIRECTIONAL);
 	alloc->imported.umm.sgt = NULL;
 	alloc->nents = 0;

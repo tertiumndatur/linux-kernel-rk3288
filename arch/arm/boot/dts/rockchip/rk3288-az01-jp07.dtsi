@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+#include "rk3288-az01.dtsi"
+#include "rk3288-az01-7in-display.dtsi"
+#include "rk3288-az01-usb-mux.dtsi"
+
+/ {
+	inmusic,product-code = "JP07";
+	inmusic,panel-rotation = <270>;
+
+	sound: sound {
+		compatible = "inmusic,jp07-audio";
+		clksel0-gpios = <&gpio6 6 GPIO_ACTIVE_HIGH>;
+		clksel1-gpios = <&gpio6 7 GPIO_ACTIVE_HIGH>;
+		inmusic,cpu = <&i2s>;
+		inmusic,codec = <&sound_codec>;
+		inmusic,master-slave-gpios = <&gpio6 11 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&codec_master_slave>, <&codec_clksel>;
+		pinctrl-names = "default";
+	};
+
+	sound_codec: sound-codec {
+		compatible = "inmusic,jp07-audio-codec";
+		#sound-dai-cells = <0>;
+		clocks = <&cru SCLK_I2S0_OUT>;
+		enable-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+		mute-gpios = <&gpio2 2 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio2 0 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&mute>, <&codec_reset>, <&an_power_en>;
+		pinctrl-names = "default";
+	};
+};
+
+&i2c3 {
+	status = "okay";
+};
+
+&gmac {
+	status = "okay";
+};
+
+&i2s {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s0_bus>;
+	status = "okay";
+};
+
+&led1 {
+	linux,default-trigger = "heartbeat";
+};
+
+&mipi_panel {
+	rotation = <270>;
+};
+
+&usb_mux {
+	default-state = "internal";
+};
+
+&pinctrl {
+	i2s0 {
+		i2s0_bus: i2s0-bus {
+			rockchip,pins = <6 RK_PA0 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA1 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA2 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA3 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA4 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PA5 1 &pcfg_pull_none_4ma_slow>,
+					<6 RK_PB0 1 &pcfg_pull_none_4ma_fast>;
+		};
+	};
+
+	sound-codec {
+		an_power_en: an-power-en {
+			rockchip,pins = <2 RK_PA1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_clksel: codec-clksel {
+			rockchip,pins = <6 RK_PA6 RK_FUNC_GPIO &pcfg_pull_none>,
+					<6 RK_PA7 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_master_slave: codec-master-slave {
+			rockchip,pins = <6 RK_PB3 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_reset: codec-reset {
+			rockchip,pins = <2 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		mute: mute {
+			rockchip,pins = <2 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+&sdmmc {
+	/delete-property/ broken-cd;
+	/delete-property/ disable-wp;
+	/delete-property/ sd-uhs-sdr12;
+	/delete-property/ sd-uhs-sdr25;
+	/delete-property/ sd-uhs-sdr50;
+	/delete-property/ sd-uhs-ddr50;
+	card-detect-delay = <200>;
+	/* NOTE: CD and WP are swapped on mass production JP07 units. */
+	cd-gpios = <&gpio6 22 GPIO_ACTIVE_LOW>;
+	wp-gpios = <&gpio4 27 GPIO_ACTIVE_HIGH>;
+	pinctrl-names = "default", "pwroff";
+	pinctrl-0 = <&sdmmc_clk
+		     &sdmmc_cmd
+		     &sdmmc_bus4
+		     &sdmmc_ext_cd_gpio
+		     &sdmmc_int_cd_gpio
+		     &sdmmc_wp_gpio
+		     &sdmmc_sel_ext>;
+	pinctrl-1 = <&sdmmc_gpios
+		     &sdmmc_sel_ext>;
+	rockchip,default-sample-phase = <180>;
+	status = "okay";
+};
+
+&sdmmc_ext_cd_gpio {
+	rockchip,pins = <6 RK_PC6 RK_FUNC_GPIO &pcfg_pull_up>;
+};
+
+&sdmmc_wp_gpio {
+	rockchip,pins = <4 RK_PD3 RK_FUNC_GPIO &pcfg_pull_up>;
+};
+
+&tsadc {
+	rockchip,hw-tshut-temp = <115000>;
+};
+
+&usb_host1 {
+	status = "okay";
+};
+
+&usb5537 {
+	smsc,config-file = /incbin/("rk3288-az01-jp07.usbcfg");
+};
+
+&vccio_sd {
+	/* Our CD pin is in the I/O domain powered by this supply. */
+	regulator-always-on;
+};

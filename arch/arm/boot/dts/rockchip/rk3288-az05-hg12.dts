@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az05.dtsi"
+
+/ {
+	model = "HeadRush Flex Prime";
+	compatible = "inmusic,hg12", "inmusic,az05", "rockchip,rk3288";
+
+	inmusic,product-code = "HG12";
+	inmusic,panel-rotation = <90>;
+
+	sound: sound {
+		compatible = "inmusic,hg04-audio";
+		clksel0-gpios = <&gpio6 11 GPIO_ACTIVE_HIGH>;
+		clksel1-gpios = <&gpio6 8 GPIO_ACTIVE_HIGH>;
+		inmusic,cpu = <&i2s>;
+		inmusic,codec = <&sound_codec>;
+		pinctrl-0 = <&codec_clksel>;
+		pinctrl-names = "default";
+	};
+
+	sound_codec: sound-codec {
+		compatible = "inmusic,hg04-audio-codec";
+		#sound-dai-cells = <0>;
+		enable-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+		mute-gpios = <&gpio2 2 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio2 0 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&mute>, <&codec_reset>, <&an_power_en>;
+		pinctrl-names = "default";
+	};
+};
+
+&gpio7 {
+	gpio-line-names = "MIPI_PWM",
+			  "",
+			  "nMIPI_POWER_EN",
+			  "MIPI_RESET",
+			  "",
+			  "TOUCH_RESET",
+			  "TOUCH_INT",
+			  "",
+
+			  "",
+			  "GPIO_3V3_PU_1",
+			  "GPIO_3V3_PU_2",
+			  "SDMMC_PWR",
+			  "SDMMC_WP",
+			  "",
+			  "GPIO_3V3_PD_8",
+			  "LED_HEARTBEAT",
+
+			  "",
+			  "I2C4_SDA",
+			  "I2C4_SCL",
+			  "FX_PAD",
+			  "MAIN_PAD",
+			  "",
+			  "UART2_RX",
+			  "UART2_TX";
+};
+
+&i2c4 {
+	status = "okay";
+
+	st1633@55 {
+		compatible = "sitronix,st1633";
+		reg = <0x55>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_int>, <&touch_rst>;
+		interrupt-parent = <&gpio7>;
+		interrupts = <6 IRQ_TYPE_EDGE_FALLING>;
+		gpios = <&gpio7 5 GPIO_ACTIVE_LOW>;
+	};
+
+	st1633@70 {
+		compatible = "sitronix,st1633";
+		reg = <0x70>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_int>, <&touch_rst>;
+		interrupt-parent = <&gpio7>;
+		interrupts = <6 IRQ_TYPE_EDGE_FALLING>;
+		gpios = <&gpio7 5 GPIO_ACTIVE_LOW>;
+	};
+};
+
+&i2s {
+	status = "okay";
+
+	assigned-clocks = <&cru SCLK_I2S_PRE>, <&cru SCLK_I2S_SRC>;
+	assigned-clock-parents = <&cru SCLK_I2S_FRAC>, <&cru PLL_GPLL>;
+	assigned-clock-rates = <0>, <594000000>;
+};
+
+&mipi_dsi {
+	status = "okay";
+
+	ports {
+		mipi_out: port@1 {
+			reg = <1>;
+
+			mipi_out_panel: endpoint {
+				remote-endpoint = <&mipi_in_panel>;
+			};
+		};
+	};
+
+	mipi_panel: panel@0 {
+		compatible = "winstar,wj40atyaqmnn0#";
+		reg = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&mipi_reset>;
+
+		power-supply = <&vcc_mipi>;
+		reset-gpios = <&gpio7 3 GPIO_ACTIVE_HIGH>;
+		rotation = <90>;
+		backlight = <&mipi_backlight>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				mipi_in_panel: endpoint {
+					remote-endpoint = <&mipi_out_panel>;
+				};
+			};
+		};
+	};
+};
+
+&sdmmc {
+	status = "disabled";
+};
+
+&uart1 {
+	status = "disabled";
+};

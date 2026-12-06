@@ -1,0 +1,535 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+#include "rk3288-az01.dtsi"
+#include "rk3288-az01-7in-display.dtsi"
+#include "rk3288-az01-usb-mux.dtsi"
+
+/ {
+	inmusic,product-code = "AZ01";
+	inmusic,panel-rotation = <270>;
+
+	sd-mux {
+		compatible = "virtual-mux";
+		default-state = "internal-sdr104";
+
+		state-internal-basic {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					disable-wp;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_int>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_int>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-internal-hs {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					cap-sd-highspeed;
+					disable-wp;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_int>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_int>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-internal-sdr12 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					sd-uhs-sdr12;
+					disable-wp;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_int>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_int>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-internal-sdr25 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					disable-wp;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_int>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_int>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-internal-sdr50 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					disable-wp;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_int>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_int>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-internal-sdr104 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					sd-uhs-sdr104;
+					disable-wp;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_int>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_int>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-internal-ddr50 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					sd-uhs-ddr50;
+					disable-wp;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_int>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_int>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-external-basic {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ disable-wp;
+					/* NOTE: CD and WP are swapped on mass production JP07 units. */
+					cd-gpios = <&gpio6 22 GPIO_ACTIVE_LOW>;
+					wp-gpios = <&gpio4 27 GPIO_ACTIVE_HIGH>;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_ext>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_ext>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-external-hs {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ disable-wp;
+					cap-sd-highspeed;
+					/* NOTE: CD and WP are swapped on mass production JP07 units. */
+					cd-gpios = <&gpio6 22 GPIO_ACTIVE_LOW>;
+					wp-gpios = <&gpio4 27 GPIO_ACTIVE_HIGH>;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_ext>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_ext>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-external-sdr12 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ disable-wp;
+					sd-uhs-sdr12;
+					/* NOTE: CD and WP are swapped on mass production JP07 units. */
+					cd-gpios = <&gpio6 22 GPIO_ACTIVE_LOW>;
+					wp-gpios = <&gpio4 27 GPIO_ACTIVE_HIGH>;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_ext>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_ext>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-external-sdr25 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ disable-wp;
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					/* NOTE: CD and WP are swapped on mass production JP07 units. */
+					cd-gpios = <&gpio6 22 GPIO_ACTIVE_LOW>;
+					wp-gpios = <&gpio4 27 GPIO_ACTIVE_HIGH>;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_ext>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_ext>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-external-sdr50 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ disable-wp;
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					/* NOTE: CD and WP are swapped on mass production JP07 units. */
+					cd-gpios = <&gpio6 22 GPIO_ACTIVE_LOW>;
+					wp-gpios = <&gpio4 27 GPIO_ACTIVE_HIGH>;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_ext>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_ext>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-external-sdr104 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ disable-wp;
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					sd-uhs-sdr104;
+					/* NOTE: CD and WP are swapped on mass production JP07 units. */
+					cd-gpios = <&gpio6 22 GPIO_ACTIVE_LOW>;
+					wp-gpios = <&gpio4 27 GPIO_ACTIVE_HIGH>;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_ext>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_ext>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+
+		state-external-ddr50 {
+			fragment@0 {
+				target = <&sdmmc>;
+				__overlay__ {
+					/delete-property/ disable-wp;
+					sd-uhs-sdr12;
+					sd-uhs-sdr25;
+					sd-uhs-sdr50;
+					sd-uhs-ddr50;
+					/* NOTE: CD and WP are swapped on mass production JP07 units. */
+					cd-gpios = <&gpio6 22 GPIO_ACTIVE_LOW>;
+					wp-gpios = <&gpio4 27 GPIO_ACTIVE_HIGH>;
+					pinctrl-names = "default", "pwroff";
+					pinctrl-0 = <&sdmmc_clk
+						     &sdmmc_cmd
+						     &sdmmc_bus4
+						     &sdmmc_ext_cd_gpio
+						     &sdmmc_int_cd_gpio
+						     &sdmmc_wp_gpio
+						     &sdmmc_sel_ext>;
+					pinctrl-1 = <&sdmmc_gpios
+						     &sdmmc_sel_ext>;
+					rockchip,default-sample-phase = <180>;
+					status = "okay";
+				};
+			};
+		};
+	};
+
+	sound: sound {
+		compatible = "inmusic,hv01-audio";
+		inmusic,cpu = <&i2s>;
+		inmusic,codec = <&sound_codec>;
+	};
+
+	sound_codec: sound-codec {
+		compatible = "inmusic,hv01-audio-codec";
+		#sound-dai-cells = <0>;
+		clocks = <&cru SCLK_I2S0_OUT>;
+		enable-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+		mute-gpios = <&gpio2 2 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio2 0 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&mute>, <&codec_reset>, <&an_power_en>;
+		pinctrl-names = "default";
+	};
+};
+
+&gmac {
+	status = "okay";
+};
+
+&i2c2 {
+	status = "okay";
+};
+
+&i2c3 {
+	status = "okay";
+
+	battery: battery@b {
+		compatible = "ti,bq40z50", "sbs,sbs-battery";
+		reg = <0xb>;
+		power-supplies = <&ac_power>;
+		sbs,i2c-retry-count = <2>;
+		sbs,poll-retry-count = <10>;
+	};
+};
+
+&i2s {
+	status = "okay";
+
+	assigned-clocks = <&cru SCLK_I2S_PRE>, <&cru SCLK_I2S_SRC>;
+	assigned-clock-parents = <&cru SCLK_I2S_FRAC>, <&cru PLL_GPLL>;
+	assigned-clock-rates = <0>, <594000000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s0_bus>;
+};
+
+&led1 {
+	linux,default-trigger = "heartbeat";
+};
+
+&mipi_panel {
+	rotation = <270>;
+};
+
+&pinctrl {
+	pcfg_output_4ma_fast: pcfg-output-4ma-fast {
+		bias-disable;
+		drive-strength = <4>;
+		slew-rate = <RK_SLEW_FAST>;
+	};
+
+	pcfg_output_4ma_slow: pcfg-output-4ma-slow {
+		bias-disable;
+		drive-strength = <4>;
+		slew-rate = <RK_SLEW_SLOW>;
+	};
+
+	i2s0 {
+		i2s0_bus: i2s0-bus {
+			rockchip,pins = <6 RK_PA0 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA1 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA2 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA3 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA4 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA5 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA6 1 &pcfg_output_4ma_slow>,
+					<6 RK_PA7 1 &pcfg_output_4ma_slow>,
+					<6 RK_PB0 1 &pcfg_output_4ma_fast>;
+		};
+	};
+
+	sound-codec {
+		an_power_en: an-power-en {
+			rockchip,pins = <2 RK_PA1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_clksel: codec-clksel {
+			rockchip,pins = <6 RK_PB3 RK_FUNC_GPIO &pcfg_pull_none>,
+					<6 RK_PB0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		codec_reset: codec-reset {
+			rockchip,pins = <2 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		mute: mute {
+			rockchip,pins = <2 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+&pwm0 {
+	status = "okay";
+};
+
+&sdmmc {
+	/delete-property/ broken-cd;
+	cd-gpios = <&gpio2 5 GPIO_ACTIVE_LOW>;
+	/delete-property/ sd-uhs-sdr12;
+	/delete-property/ sd-uhs-sdr25;
+	/delete-property/ sd-uhs-sdr50;
+	/delete-property/ sd-uhs-sdr104;
+	/delete-property/ sd-uhs-ddr50;
+	status = "disabled";
+};
+
+&sdmmc_ext_cd_gpio {
+	rockchip,pins = <6 RK_PC6 RK_FUNC_GPIO &pcfg_pull_up>;
+};
+
+&sdmmc_wp_gpio {
+	rockchip,pins = <4 RK_PD3 RK_FUNC_GPIO &pcfg_pull_up>;
+};
+
+&spi0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi0_clk &spi0_tx &spi0_rx &spi0_cs0 &spi0_cs1>;
+	status = "okay";
+
+	spi@0 {
+		compatible = "spidev";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+	};
+
+	spi@1 {
+		compatible = "spidev";
+		reg = <1>;
+		spi-max-frequency = <10000000>;
+	};
+};
+
+&tsadc {
+	rockchip,hw-tshut-temp = <115000>;
+};
+
+&uart1 {
+	status = "okay";
+};
+
+&usb_host0_ohci {
+	status = "okay";
+};
+
+&usb_host1 {
+	status = "okay";
+};
+
+&usb_mux {
+	default-state = "internal";
+};
+
+&usb_otg {
+	status = "disabled";
+};
+
+&usb_otg_mux {
+	status = "okay";
+};
+
+&usb5537 {
+	smsc,config-file = /incbin/("rk3288-az01-ada2.usbcfg");
+};

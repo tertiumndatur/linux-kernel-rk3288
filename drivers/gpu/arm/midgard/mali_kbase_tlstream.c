@@ -643,14 +643,9 @@ static size_t kbasep_tlstream_write_string(
 	KBASE_DEBUG_ASSERT(max_write_size >= sizeof(string_len) + sizeof(char));
 	max_write_size -= sizeof(string_len);
 
-	string_len = strlcpy(
-			&buffer[pos + sizeof(string_len)],
-			string,
-			max_write_size);
-	string_len += sizeof(char);
-
-	/* Make sure that the source string fit into the buffer. */
-	KBASE_DEBUG_ASSERT(string_len <= max_write_size);
+	string_len = strnlen(string, max_write_size - 1);
+	memcpy(&buffer[pos + sizeof(string_len)], string, string_len);
+	buffer[pos + sizeof(string_len) + string_len++] = '\0';
 
 	/* Update string length. */
 	memcpy(&buffer[pos], &string_len, sizeof(string_len));
@@ -1263,7 +1258,7 @@ static int kbasep_tlstream_release(struct inode *inode, struct file *filp)
 
 	/* Stop autoflush timer before releasing access to streams. */
 	atomic_set(&autoflush_timer_active, 0);
-	del_timer_sync(&autoflush_timer);
+	timer_delete_sync(&autoflush_timer);
 
 	atomic_set(&kbase_tlstream_enabled, 0);
 	return 0;

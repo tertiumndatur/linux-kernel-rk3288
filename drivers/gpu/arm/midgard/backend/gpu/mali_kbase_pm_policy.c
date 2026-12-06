@@ -290,10 +290,8 @@ int kbase_pm_policy_init(struct kbase_device *kbdev)
 	kbdev->pm.backend.gpu_poweroff_wq = wq;
 	INIT_WORK(&kbdev->pm.backend.gpu_poweroff_work,
 			kbasep_pm_do_gpu_poweroff_wq);
-	hrtimer_init(&kbdev->pm.backend.gpu_poweroff_timer,
-			CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	kbdev->pm.backend.gpu_poweroff_timer.function =
-			kbasep_pm_do_gpu_poweroff_callback;
+	hrtimer_setup(&kbdev->pm.backend.gpu_poweroff_timer, kbasep_pm_do_gpu_poweroff_callback,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	if (IS_ENABLED(CONFIG_MALI_DEFAULT_ALWAYS_ON))
 		kbdev->pm.backend.pm_current_policy = &kbase_pm_always_on_policy_ops;
 	else

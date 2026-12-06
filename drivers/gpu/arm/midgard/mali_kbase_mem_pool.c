@@ -82,7 +82,7 @@ static void kbase_mem_pool_add_locked(struct kbase_mem_pool *pool,
 	list_add(&p->lru, &pool->page_list);
 	pool->cur_size++;
 
-	zone_page_state_add(1, page_zone(p), NR_SLAB_RECLAIMABLE_B);
+	mod_node_page_state(page_pgdat(p), NR_KERNEL_MISC_RECLAIMABLE, 1);
 
 	pool_dbg(pool, "added page\n");
 }
@@ -102,7 +102,7 @@ static void kbase_mem_pool_add_list_locked(struct kbase_mem_pool *pool,
 	lockdep_assert_held(&pool->pool_lock);
 
 	list_for_each_entry(p, page_list, lru) {
-		zone_page_state_add(1, page_zone(p), NR_SLAB_RECLAIMABLE_B);
+		mod_node_page_state(page_pgdat(p), NR_KERNEL_MISC_RECLAIMABLE, 1);
 	}
 
 	list_splice(page_list, &pool->page_list);
@@ -132,7 +132,7 @@ static struct page *kbase_mem_pool_remove_locked(struct kbase_mem_pool *pool)
 	list_del_init(&p->lru);
 	pool->cur_size--;
 
-	zone_page_state_add(-1, page_zone(p), NR_SLAB_RECLAIMABLE_B);
+	mod_node_page_state(page_pgdat(p), NR_KERNEL_MISC_RECLAIMABLE, -1);
 
 	pool_dbg(pool, "removed page\n");
 
@@ -309,7 +309,7 @@ static unsigned long kbase_mem_pool_reclaim_count_objects(struct shrinker *s,
 {
 	struct kbase_mem_pool *pool;
 
-	pool = container_of(s, struct kbase_mem_pool, reclaim);
+	pool = s->private_data;
 	pool_dbg(pool, "reclaim count: %zu\n", kbase_mem_pool_size(pool));
 	return kbase_mem_pool_size(pool);
 }
@@ -320,7 +320,7 @@ static unsigned long kbase_mem_pool_reclaim_scan_objects(struct shrinker *s,
 	struct kbase_mem_pool *pool;
 	unsigned long freed;
 
-	pool = container_of(s, struct kbase_mem_pool, reclaim);
+	pool = s->private_data;
 
 	pool_dbg(pool, "reclaim scan %ld:\n", sc->nr_to_scan);
 
@@ -355,20 +355,14 @@ int kbase_mem_pool_init(struct kbase_mem_pool *pool,
 	spin_lock_init(&pool->pool_lock);
 	INIT_LIST_HEAD(&pool->page_list);
 
-	/* Register shrinker */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0)
-	pool->reclaim.shrink = kbase_mem_pool_reclaim_shrink;
-#else
-	pool->reclaim.count_objects = kbase_mem_pool_reclaim_count_objects;
-	pool->reclaim.scan_objects = kbase_mem_pool_reclaim_scan_objects;
-#endif
-	pool->reclaim.seeks = DEFAULT_SEEKS;
-	/* Kernel versions prior to 3.1 :
-	 * struct shrinker does not define batch */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0)
-	pool->reclaim.batch = 0;
-#endif
-	register_shrinker(&pool->reclaim);
+	pool->reclaim = shrinker_alloc(0, "mali-pool");
+	if (!pool->reclaim)
+		return -ENOMEM;
+	pool->reclaim->private_data = pool;
+	pool->reclaim->count_objects = kbase_mem_pool_reclaim_count_objects;
+	pool->reclaim->scan_objects = kbase_mem_pool_reclaim_scan_objects;
+	pool->reclaim->seeks = DEFAULT_SEEKS;
+	shrinker_register(pool->reclaim);
 
 	pool_dbg(pool, "initialized\n");
 
@@ -385,7 +379,7 @@ void kbase_mem_pool_term(struct kbase_mem_pool *pool)
 
 	pool_dbg(pool, "terminate()\n");
 
-	unregister_shrinker(&pool->reclaim);
+	shrinker_free(pool->reclaim);
 
 	kbase_mem_pool_lock(pool);
 	pool->max_size = 0;
@@ -583,8 +577,7 @@ void kbase_mem_pool_free_pages(struct kbase_mem_pool *pool, size_t nr_pages,
 
 		p = phys_to_page(pages[i]);
 		if (reclaimed)
-			zone_page_state_add(-1, page_zone(p),
-					NR_SLAB_RECLAIMABLE_B);
+			mod_node_page_state(page_pgdat(p), NR_KERNEL_MISC_RECLAIMABLE, -1);
 
 		kbase_mem_pool_free_page(pool, p);
 		pages[i] = 0;

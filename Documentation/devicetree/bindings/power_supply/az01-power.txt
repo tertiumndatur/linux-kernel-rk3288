@@ -1,0 +1,14 @@
+AZ01 power supply
+~~~~~~~~~~~~~~~~~
+
+Required properties :
+ - compatible: "inmusic,az01-power"
+ - io-channels: phandle for V_WALL_SW/16 ADC
+   (See Documentation/devicetree/bindings/iio/iio-bindings.txt for further info)
+
+Example:
+
+	ac-power {
+		compatible = "inmusic,az01-power";
+		io-channels = <&saradc 0>;
+	};

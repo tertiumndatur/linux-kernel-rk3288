@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+#include "rk3288-az01-jp08-c.dts"
+
+&usb_internal_overlay {
+	smsc,config-file = /incbin/("rk3288-az01-jp08-revf.usbcfg");
+};

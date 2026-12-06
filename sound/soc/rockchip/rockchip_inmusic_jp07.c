@@ -73,8 +73,8 @@ static int jp07_hw_params(struct snd_pcm_substream *substream,
 	int ret = 0;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct inmusic_jp07 *priv = snd_soc_card_get_drvdata(rtd->card);
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
-	struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 	unsigned int rate = params_rate(params);
 	unsigned int clksel;
 	int mclk = rate * 256;
@@ -111,7 +111,7 @@ static int jp07_hw_free(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct inmusic_jp07 *priv = snd_soc_card_get_drvdata(rtd->card);
-	struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
+	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 
 	if (priv->use_count) {
 		priv->use_count--;
@@ -143,9 +143,8 @@ static int jp07_get_dai_fmt(struct snd_soc_pcm_runtime *rtd, unsigned int *fmt)
 	if (!gpio) {
 		*fmt |= SND_SOC_DAIFMT_CBP_CFP;
 	} else {
-		struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
+		struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 		struct snd_soc_dapm_context *dapm;
-		int ret;
 
 		/*
 		 * Ensure codec power is enabled before trying to read
@@ -154,20 +153,15 @@ static int jp07_get_dai_fmt(struct snd_soc_pcm_runtime *rtd, unsigned int *fmt)
 		 * here.
 		 */
 		dapm = snd_soc_component_get_dapm(codec_dai->component);
-		ret = snd_soc_dapm_force_bias_level(dapm, SND_SOC_BIAS_STANDBY);
-		if (ret) {
-			gpiod_put(gpio);
-			return ret;
-		}
+		snd_soc_dapm_force_bias_level(dapm, SND_SOC_BIAS_STANDBY);
 
 		gpio_val = gpiod_get_value_cansleep(gpio);
-		gpiod_put(gpio);
-		if (gpio_val < 0)
-			return gpio_val;
 		if (gpio_val)
 			*fmt |= SND_SOC_DAIFMT_CBP_CFP;
 		else
 			*fmt |= SND_SOC_DAIFMT_CBC_CFC;
+
+		gpiod_put(gpio);
 	}
 
 	dev_info(dev, "%s: gpio_val=%d, fmt=0x%08x\n", __func__,
@@ -369,14 +363,6 @@ static const struct of_device_id jp07_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, jp07_of_match);
 
-static void jp07_put_nodes(void *data)
-{
-	struct inmusic_jp07 *priv = data;
-
-	of_node_put(priv->cpu.of_node);
-	of_node_put(priv->codec.of_node);
-}
-
 static int jp07_machine_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -384,7 +370,6 @@ static int jp07_machine_probe(struct platform_device *pdev)
 	const struct inmusic_jp07_machine_data *machine;
 	const struct of_device_id *device_id;
 	struct inmusic_jp07 *priv;
-	int ret;
 
 	device_id = of_match_device(jp07_of_match, dev);
 	if (!device_id)
@@ -395,10 +380,6 @@ static int jp07_machine_probe(struct platform_device *pdev)
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
-
-	ret = devm_add_action_or_reset(dev, jp07_put_nodes, priv);
-	if (ret)
-		return ret;
 
 	priv->codec.dai_name = devm_kasprintf(dev, GFP_KERNEL, "%s-codec",
 					      device_id->compatible);

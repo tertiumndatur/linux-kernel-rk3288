@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+
+/dts-v1/;
+#include "rk3288-az01-mpc.dtsi"
+#include "rk3288-az01-10in-display.dtsi"
+
+/ {
+	model = "Akai Professional MPC X SE";
+	compatible = "inmusic,acv5s", "inmusic,az01", "rockchip,rk3288";
+
+	inmusic,product-code = "ACV5S";
+	inmusic,panel-rotation = <90>;
+
+	chosen {
+		inmusic,acvs-emmc-synths;
+	};
+};
+
+&gmac {
+	status = "okay";
+};
+
+&mipi_backlight {
+	default-brightness-level = <183>;
+	pwms = <&pwm1 0 40000 0>;
+};
+
+&mipi_panel {
+	rotation = <90>;
+};
+
+&usb5537 {
+	smsc,config-file = /incbin/("rk3288-az01-acv5s.usbcfg");
+};
