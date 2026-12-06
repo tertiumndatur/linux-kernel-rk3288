@@ -244,6 +244,15 @@ static void of_gpio_try_fixup_polarity(const struct device_node *np,
 	};
 	unsigned int i;
 
+	/* Older GigBoard DTBs mark the active-low touchscreen reset active-high. */
+	if (IS_ENABLED(CONFIG_TOUCHSCREEN_ILI2116) &&
+	    !strcmp(propname, "reset-gpios") &&
+	    of_device_is_compatible(np, "ilitek,ili2116") &&
+	    of_machine_is_compatible("inmusic,hg02")) {
+		of_gpio_quirk_polarity(np, false, flags);
+		return;
+	}
+
 	for (i = 0; i < ARRAY_SIZE(gpios); i++) {
 		if (of_device_is_compatible(np, gpios[i].compatible) &&
 		    !strcmp(propname, gpios[i].propname)) {
