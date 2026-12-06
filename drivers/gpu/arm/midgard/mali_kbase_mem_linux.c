@@ -2140,8 +2140,11 @@ int kbase_mmap(struct file *file, struct vm_area_struct *vma)
 			 vma->vm_start, vma->vm_end, nr_pages, vma->vm_pgoff,
 			 vma->vm_flags);
 
-	/* strip away corresponding VM_MAY% flags to the VM_% flags requested */
-	vm_flags_clear(vma, (vma->vm_flags & (VM_READ | VM_WRITE)) << 4);
+	/* Do not let mprotect add read/write access not requested at mmap. */
+	if (!(vma->vm_flags & VM_READ))
+		vm_flags_clear(vma, VM_MAYREAD);
+	if (!(vma->vm_flags & VM_WRITE))
+		vm_flags_clear(vma, VM_MAYWRITE);
 
 	if (0 == nr_pages) {
 		err = -EINVAL;
